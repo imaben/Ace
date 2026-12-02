@@ -15,6 +15,7 @@ pub mod sql_highlight;
 pub mod state;
 pub mod theme;
 mod widgets;
+mod window_tabs;
 pub mod workspace_view;
 
 pub use root::run_gui;

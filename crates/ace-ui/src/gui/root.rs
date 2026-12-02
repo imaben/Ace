@@ -18,6 +18,10 @@ use crate::gui::state::{
     ServerToolsTab, WorkspaceSession, WorkspaceTab, DEFAULT_PAGE_SIZE, FILTER_OPS,
 };
 use crate::gui::theme::{apply_theme, Palette};
+use crate::gui::window_tabs::{
+    active_index_after_close, cascade_offset, next_tab_index, prev_tab_index,
+    snapshot_for_duplicate, DuplicateTabSnapshot,
+};
 use crate::views::MainViewTab;
 use ace_core::{
     validate_connection, AceResult, ConnectionInfo, ConnectionMethod, EngineKind, FavoriteNode,
@@ -61,6 +65,9 @@ actions!(
         RunQueryCurrent,
         NewWindowTab,
         CloseWindowTab,
+        DuplicateConnectionTab,
+        NextWindowTab,
+        PrevWindowTab,
         ToggleConsole,
         DismissModal,
     ]
@@ -304,6 +311,10 @@ impl AceApp {
     }
 
     pub(crate) fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Match Sequel Ace: don't open a new connection tab while a modal sheet is up.
+        if self.modal.is_some() {
+            return;
+        }
         let mut subs = Vec::new();
         let draft = create_draft(window, cx, &mut subs);
         self._subscriptions.extend(subs);
@@ -324,10 +335,19 @@ impl AceApp {
         }
     }
 
+    pub(crate) fn next_window_tab(&mut self, cx: &mut Context<Self>) {
+        self.switch_tab(next_tab_index(self.tabs.len(), self.active_tab), cx);
+    }
+
+    pub(crate) fn prev_window_tab(&mut self, cx: &mut Context<Self>) {
+        self.switch_tab(prev_tab_index(self.tabs.len(), self.active_tab), cx);
+    }
+
     pub(crate) fn close_tab(&mut self, idx: usize, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.len() <= 1 || idx >= self.tabs.len() {
+        let Some(new_active) = active_index_after_close(self.tabs.len(), self.active_tab, idx)
+        else {
             return;
-        }
+        };
         let removed = self.tabs.remove(idx);
         if let Some(session) = removed.session {
             let conn = session.conn;
@@ -335,10 +355,34 @@ impl AceApp {
                 let _ = conn.close().await;
             });
         }
-        if self.active_tab >= self.tabs.len() {
-            self.active_tab = self.tabs.len() - 1;
-        }
+        self.active_tab = new_active;
         cx.notify();
+    }
+
+    /// Duplicate the current connected tab into a new tab (Sequel Ace Cmd+Shift+T).
+    ///
+    /// The new tab gets a fresh connection to the same server (and current
+    /// database), plus the selected table, main view, and query editor text.
+    /// Disabled when the current tab is not connected.
+    pub(crate) fn duplicate_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal.is_some() {
+            return;
+        }
+        let Some(session) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let query_sql = session.query_editor.read(cx).value().to_string();
+        let snapshot = snapshot_for_duplicate(
+            &session.info,
+            &session.current_db,
+            session.selected_table.clone(),
+            session.main_tab,
+            query_sql,
+        );
+        self.new_tab(window, cx);
+        let tab_id = self.active_tab().id;
+        self.load_favorite(&snapshot.info, window, cx);
+        self.connect_tab(tab_id, snapshot.info.clone(), Some(snapshot), window, cx);
     }
 
     // ─── Connection Form & Favorites ────────────────────────────────────────
@@ -991,17 +1035,35 @@ impl AceApp {
             return;
         }
         let info = self.build_form_info(cx);
+        let tab_id = self.active_tab().id;
+        self.connect_tab(tab_id, info, None, window, cx);
+    }
+
+    fn connect_tab(
+        &mut self,
+        tab_id: Uuid,
+        info: ConnectionInfo,
+        restore: Option<DuplicateTabSnapshot>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
+            return;
+        };
+        if tab.draft.connecting {
+            return;
+        }
         if let Err(e) = validate_connection(&info) {
-            self.active_tab_mut().draft.form_error = Some(e);
+            if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+                tab.draft.form_error = Some(e);
+            }
             cx.notify();
             return;
         }
-        let tab_id = self.active_tab().id;
-        {
-            let d = &mut self.active_tab_mut().draft;
-            d.connecting = true;
-            d.form_error = None;
-            d.test_status = None;
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.draft.connecting = true;
+            tab.draft.form_error = None;
+            tab.draft.test_status = None;
         }
         cx.notify();
 
@@ -1047,6 +1109,16 @@ impl AceApp {
                         if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == tab_id) {
                             tab.draft.connecting = false;
                             tab.session = Some(session);
+                        } else {
+                            let conn = session.conn;
+                            tokio_rt().spawn(async move {
+                                let _ = conn.close().await;
+                            });
+                            cx.notify();
+                            return;
+                        }
+                        if let Some(restore) = restore {
+                            this.apply_duplicate_restore(tab_id, restore, window, cx);
                         }
                     }
                     Err(e) => {
@@ -1061,6 +1133,27 @@ impl AceApp {
             .ok();
         })
         .detach();
+    }
+
+    fn apply_duplicate_restore(
+        &mut self,
+        tab_id: Uuid,
+        restore: DuplicateTabSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(session) = self.session_by_tab_mut(tab_id) {
+            session.main_tab = restore.main_tab;
+            let editor = session.query_editor.clone();
+            if !restore.query_sql.is_empty() {
+                editor.update(cx, |e, cx| {
+                    e.set_value(restore.query_sql.clone(), window, cx)
+                });
+            }
+        }
+        if let Some(table) = restore.selected_table.filter(|t| !t.is_empty()) {
+            self.select_table_in(tab_id, table, window, cx);
+        }
     }
 
     fn build_workspace_session(
@@ -1681,7 +1774,17 @@ impl AceApp {
         cx: &mut Context<Self>,
     ) {
         let tab_id = self.active_tab().id;
-        let Some(session) = self.active_tab_mut().session.as_mut() else {
+        self.select_table_in(tab_id, table, window, cx);
+    }
+
+    fn select_table_in(
+        &mut self,
+        tab_id: Uuid,
+        table: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.session_by_tab_mut(tab_id) else {
             return;
         };
         let conn = session.conn.clone();
@@ -4650,6 +4753,15 @@ impl Render for AceApp {
             .on_action(cx.listener(|this, _: &NewWindowTab, window, cx| {
                 this.new_tab(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &DuplicateConnectionTab, window, cx| {
+                this.duplicate_active_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextWindowTab, _, cx| {
+                this.next_window_tab(cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrevWindowTab, _, cx| {
+                this.prev_window_tab(cx);
+            }))
             .on_action(cx.listener(|this, _: &CloseWindowTab, window, cx| {
                 if this.tabs.len() <= 1 {
                     window.remove_window();
@@ -4768,11 +4880,15 @@ fn open_main_window(cx: &mut App) {
     if let Some(tb) = opts.titlebar.as_mut() {
         tb.title = Some("Ace".into());
     }
-    opts.window_bounds = Some(WindowBounds::Windowed(Bounds::centered(
-        None,
-        size(px(1260.), px(800.)),
-        cx,
-    )));
+    let window_size = size(px(1260.), px(800.));
+    let mut bounds = Bounds::centered(None, window_size, cx);
+    let existing = cx.windows().len();
+    if existing > 0 {
+        let (dx, dy) = cascade_offset(existing, 28.0);
+        bounds.origin.x += px(dx);
+        bounds.origin.y += px(dy);
+    }
+    opts.window_bounds = Some(WindowBounds::Windowed(bounds));
     opts.window_min_size = Some(size(px(860.), px(540.)));
 
     if let Err(err) = open_window(opts, cx, |window, cx| cx.new(|cx| AceApp::new(window, cx))) {
@@ -4822,10 +4938,35 @@ pub fn run_gui() {
             ),
             KeyBinding::new("ctrl-space", ShowCompletions, Some("Input")),
             mod_binding("cmd-t", "ctrl-t", NewWindowTab, Some("AceApp")),
+            mod_binding(
+                "cmd-shift-t",
+                "ctrl-shift-t",
+                DuplicateConnectionTab,
+                Some("AceApp"),
+            ),
             mod_binding("cmd-w", "ctrl-w", CloseWindowTab, Some("AceApp")),
+            mod_binding("cmd-shift-]", "ctrl-tab", NextWindowTab, Some("AceApp")),
+            mod_binding(
+                "cmd-shift-[",
+                "ctrl-shift-tab",
+                PrevWindowTab,
+                Some("AceApp"),
+            ),
             mod_binding("cmd-shift-c", "ctrl-shift-c", ToggleConsole, Some("AceApp")),
             KeyBinding::new("escape", DismissModal, Some("AceApp")),
         ];
+        #[cfg(target_os = "macos")]
+        let bindings = {
+            let mut bindings = bindings;
+            // Native macOS tab cycling, in addition to Cmd+Shift+[ / ].
+            bindings.push(KeyBinding::new("ctrl-tab", NextWindowTab, Some("AceApp")));
+            bindings.push(KeyBinding::new(
+                "ctrl-shift-tab",
+                PrevWindowTab,
+                Some("AceApp"),
+            ));
+            bindings
+        };
         #[cfg(not(target_os = "macos"))]
         let bindings = {
             let mut bindings = bindings;
@@ -4847,8 +4988,9 @@ pub fn run_gui() {
             Menu {
                 name: "File".into(),
                 items: vec![
-                    MenuItem::action("New Window", NewWindow),
-                    MenuItem::action("New Tab", NewWindowTab),
+                    MenuItem::action("New Connection Window", NewWindow),
+                    MenuItem::action("New Connection Tab", NewWindowTab),
+                    MenuItem::action("Duplicate Connection Tab", DuplicateConnectionTab),
                     MenuItem::separator(),
                     MenuItem::action("Close Tab", CloseWindowTab),
                 ],
@@ -4878,6 +5020,14 @@ pub fn run_gui() {
                     MenuItem::action("Query", TabQuery),
                     MenuItem::separator(),
                     MenuItem::action("Toggle SQL Console", ToggleConsole),
+                ],
+                disabled: false,
+            },
+            Menu {
+                name: "Window".into(),
+                items: vec![
+                    MenuItem::action("Next Tab", NextWindowTab),
+                    MenuItem::action("Previous Tab", PrevWindowTab),
                 ],
                 disabled: false,
             },

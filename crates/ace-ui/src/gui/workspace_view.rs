@@ -7,6 +7,7 @@ use crate::gui::root::AceApp;
 use crate::gui::shortcuts::mod_shortcut;
 use crate::gui::state::{QueryDrawerTab, WorkspaceSession};
 use crate::gui::theme::{favorite_tint, Palette};
+use crate::gui::window_tabs::can_close_tab;
 use crate::views::MainViewTab;
 use ace_driver::meta::ObjectKind;
 use gpui_kit::assets::IconName as Lucide;
@@ -25,7 +26,7 @@ impl AceApp {
     pub(crate) fn render_tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::for_app(cx);
         let active_idx = self.active_tab;
-        let can_close = self.tabs.len() > 1;
+        let can_close = can_close_tab(self.tabs.len());
 
         TitleBar::new()
             .bg(p.tabbar_bg)

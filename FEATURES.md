@@ -26,8 +26,8 @@
 
 ## B. 主窗口 / 会话（SPDatabaseDocument / TabManager）
 
-- [ ] 多窗口「New Connection Window」
-- [ ] 多标签「New Connection Tab / Duplicate」
+- [x] 多窗口「New Connection Window」
+- [x] 多标签「New Connection Tab / Duplicate」
 - [x] 标题栏按收藏夹颜色着色
 - [x] 数据库选择器（Go to Database）— 侧栏库列表切换
 - [~] 表列表：表/视图/过程/函数、过滤、置顶、类型图标 — 过滤与类型图标已有，缺置顶
@@ -130,7 +130,7 @@
 ### 当前冲刺顺序
 
 1. ~~A 连接窗口完整字段与收藏夹树~~（表单五类型齐；收藏夹拖拽/确认/plist 待补）  
-2. B 主窗口：库选择器、多标签、置顶、状态栏细化  
+2. B 主窗口：库选择器、多窗口/多标签已齐；置顶、状态栏细化仍待补  
 3. C Structure：可编辑字段/索引 + DDL 预览  
 4. D Content：排序/过滤/内联编辑  
 5. F Query 编辑器升级  
