@@ -3,6 +3,7 @@
 //! Provides live suggestions for tables, views, columns (including `table.col` and `alias.col`),
 //! databases, SQL keywords, and built-in functions using the session's cached `SchemaCatalog`.
 
+use crate::i18n::{t_str, tf, Msg};
 use ace_driver::meta::{ColumnMeta, DatabaseObject, ObjectKind};
 use gpui_kit::component::input::{CompletionProvider, Rope, RopeExt as _};
 use gpui_kit::{App, AppContext as _, Task, Window};
@@ -221,7 +222,10 @@ fn detect_clause_context(sql: &str, frag_start: usize) -> SqlClauseContext {
         _ => {
             // Check if the last non-whitespace char is `,` or `(` or operator
             let last_char = before.trim_end().chars().last();
-            if matches!(last_char, Some(',' | '=' | '<' | '>' | '+' | '-' | '*' | '/' | '(')) {
+            if matches!(
+                last_char,
+                Some(',' | '=' | '<' | '>' | '+' | '-' | '*' | '/' | '(')
+            ) {
                 // If after FROM t1, -> still TablesFirst; otherwise ColumnsFirst
                 for tok in tokens.iter().rev() {
                     match tok.as_str() {
@@ -320,41 +324,41 @@ fn compute_completions(
     let mut out: Vec<CompletionItem> = Vec::new();
     let mut seen: HashSet<(String, String)> = HashSet::new();
 
-    let mut push_item = |tier: u8,
-                         label: String,
-                         insert: String,
-                         kind: CompletionItemKind,
-                         detail: String| {
-        let lbl_lower = label.to_lowercase();
-        let match_rank = if frag_lower.is_empty() {
-            0u8
-        } else if lbl_lower.starts_with(&frag_lower) {
-            0u8
-        } else if lbl_lower.contains(&frag_lower) {
-            1u8
-        } else {
-            return;
+    let mut push_item =
+        |tier: u8, label: String, insert: String, kind: CompletionItemKind, detail: String| {
+            let lbl_lower = label.to_lowercase();
+            let match_rank = if frag_lower.is_empty() {
+                0u8
+            } else if lbl_lower.starts_with(&frag_lower) {
+                0u8
+            } else if lbl_lower.contains(&frag_lower) {
+                1u8
+            } else {
+                return;
+            };
+
+            let dedup_key = (label.to_lowercase(), detail.clone());
+            if !seen.insert(dedup_key) {
+                return;
+            }
+
+            let sort_text = format!(
+                "{tier}_{match_rank}_{:03}_{lbl_lower}",
+                label.len().min(999)
+            );
+            out.push(CompletionItem {
+                label: label.clone(),
+                kind: Some(kind),
+                detail: Some(detail),
+                sort_text: Some(sort_text),
+                filter_text: Some(label),
+                text_edit: Some(CompletionTextEdit::Edit(TextEdit {
+                    range: replace_range,
+                    new_text: insert,
+                })),
+                ..Default::default()
+            });
         };
-
-        let dedup_key = (label.to_lowercase(), detail.clone());
-        if !seen.insert(dedup_key) {
-            return;
-        }
-
-        let sort_text = format!("{tier}_{match_rank}_{:03}_{lbl_lower}", label.len().min(999));
-        out.push(CompletionItem {
-            label: label.clone(),
-            kind: Some(kind),
-            detail: Some(detail),
-            sort_text: Some(sort_text),
-            filter_text: Some(label),
-            text_edit: Some(CompletionTextEdit::Edit(TextEdit {
-                range: replace_range,
-                new_text: insert,
-            })),
-            ..Default::default()
-        });
-    };
 
     // Case 1: Qualified dot completion (`u.` / `users.` / `mydb.`)
     if let Some(qual) = qualifier {
@@ -373,7 +377,13 @@ fn compute_completions(
             if let Some(cols) = schema.columns.get(&tbl) {
                 for c in cols {
                     let detail = format_col_detail(None, c);
-                    push_item(0, c.name.clone(), c.name.clone(), CompletionItemKind::FIELD, detail);
+                    push_item(
+                        0,
+                        c.name.clone(),
+                        c.name.clone(),
+                        CompletionItemKind::FIELD,
+                        detail,
+                    );
                 }
             }
         } else if schema
@@ -433,7 +443,7 @@ fn compute_completions(
             al.clone(),
             al.clone(),
             CompletionItemKind::VARIABLE,
-            format!("alias → {tbl}"),
+            tf(Msg::CompletionAlias, &[("table", tbl)]),
         );
     }
 
@@ -478,7 +488,7 @@ fn compute_completions(
             db.clone(),
             db.clone(),
             CompletionItemKind::MODULE,
-            "database".into(),
+            t_str(Msg::CompletionDatabase).to_string(),
         );
     }
 
@@ -489,7 +499,7 @@ fn compute_completions(
             format!("{func}()"),
             format!("{func}("),
             CompletionItemKind::FUNCTION,
-            "function".into(),
+            t_str(Msg::CompletionFunction).to_string(),
         );
     }
 
@@ -500,7 +510,7 @@ fn compute_completions(
             (*kw).to_string(),
             (*kw).to_string(),
             CompletionItemKind::KEYWORD,
-            "keyword".into(),
+            t_str(Msg::CompletionKeyword).to_string(),
         );
     }
 
@@ -510,24 +520,28 @@ fn compute_completions(
 }
 
 fn format_col_detail(table: Option<&str>, c: &ColumnHint) -> String {
-    let pk = if c.primary_key { " • PK" } else { "" };
+    let pk = if c.primary_key {
+        t_str(Msg::CompletionPrimaryKeySuffix)
+    } else {
+        ""
+    };
     match table {
         Some(t) if !c.data_type.is_empty() => format!("{t} • {}{pk}", c.data_type),
         Some(t) => format!("{t}{pk}"),
         None if !c.data_type.is_empty() => format!("{}{pk}", c.data_type),
-        None => "column".into(),
+        None => t_str(Msg::CompletionColumn).to_string(),
     }
 }
 
 fn object_kind_label(kind: ObjectKind) -> &'static str {
-    match kind {
-        ObjectKind::Table => "table",
-        ObjectKind::View => "view",
-        ObjectKind::Procedure => "procedure",
-        ObjectKind::Function => "function",
-        ObjectKind::Trigger => "trigger",
-        ObjectKind::Event => "event",
-    }
+    t_str(match kind {
+        ObjectKind::Table => Msg::CompletionTable,
+        ObjectKind::View => Msg::CompletionView,
+        ObjectKind::Procedure => Msg::CompletionProcedure,
+        ObjectKind::Function => Msg::CompletionFunction,
+        ObjectKind::Trigger => Msg::CompletionTrigger,
+        ObjectKind::Event => Msg::CompletionEvent,
+    })
 }
 
 fn tokenize_words(s: &str) -> Vec<String> {
@@ -565,29 +579,131 @@ fn split_sql_ident_tokens(s: &str) -> Vec<String> {
 fn is_clause_keyword(w: &str) -> bool {
     matches!(
         w,
-        "WHERE" | "SET" | "JOIN" | "LEFT" | "RIGHT" | "INNER" | "OUTER" | "CROSS" | "FULL"
-            | "ON" | "GROUP" | "ORDER" | "HAVING" | "LIMIT" | "OFFSET" | "UNION" | "VALUES"
-            | "SELECT" | "FROM" | "INTO" | "AND" | "OR" | "USING"
+        "WHERE"
+            | "SET"
+            | "JOIN"
+            | "LEFT"
+            | "RIGHT"
+            | "INNER"
+            | "OUTER"
+            | "CROSS"
+            | "FULL"
+            | "ON"
+            | "GROUP"
+            | "ORDER"
+            | "HAVING"
+            | "LIMIT"
+            | "OFFSET"
+            | "UNION"
+            | "VALUES"
+            | "SELECT"
+            | "FROM"
+            | "INTO"
+            | "AND"
+            | "OR"
+            | "USING"
     )
 }
 
 const SQL_KEYWORDS: &[&str] = &[
-    "SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "IS", "NULL", "NOT NULL", "LIKE",
-    "BETWEEN", "EXISTS", "AS", "ON", "JOIN", "LEFT JOIN", "RIGHT JOIN", "INNER JOIN",
-    "GROUP BY", "ORDER BY", "HAVING", "LIMIT", "OFFSET", "DISTINCT", "ASC", "DESC",
-    "INSERT INTO", "VALUES", "UPDATE", "SET", "DELETE FROM", "REPLACE INTO",
-    "CREATE TABLE", "ALTER TABLE", "DROP TABLE", "TRUNCATE TABLE", "SHOW TABLES",
-    "SHOW DATABASES", "SHOW CREATE TABLE", "DESCRIBE", "EXPLAIN", "USE", "UNION", "UNION ALL",
-    "CASE", "WHEN", "THEN", "ELSE", "END", "WITH", "BEGIN", "COMMIT", "ROLLBACK",
+    "SELECT",
+    "FROM",
+    "WHERE",
+    "AND",
+    "OR",
+    "NOT",
+    "IN",
+    "IS",
+    "NULL",
+    "NOT NULL",
+    "LIKE",
+    "BETWEEN",
+    "EXISTS",
+    "AS",
+    "ON",
+    "JOIN",
+    "LEFT JOIN",
+    "RIGHT JOIN",
+    "INNER JOIN",
+    "GROUP BY",
+    "ORDER BY",
+    "HAVING",
+    "LIMIT",
+    "OFFSET",
+    "DISTINCT",
+    "ASC",
+    "DESC",
+    "INSERT INTO",
+    "VALUES",
+    "UPDATE",
+    "SET",
+    "DELETE FROM",
+    "REPLACE INTO",
+    "CREATE TABLE",
+    "ALTER TABLE",
+    "DROP TABLE",
+    "TRUNCATE TABLE",
+    "SHOW TABLES",
+    "SHOW DATABASES",
+    "SHOW CREATE TABLE",
+    "DESCRIBE",
+    "EXPLAIN",
+    "USE",
+    "UNION",
+    "UNION ALL",
+    "CASE",
+    "WHEN",
+    "THEN",
+    "ELSE",
+    "END",
+    "WITH",
+    "BEGIN",
+    "COMMIT",
+    "ROLLBACK",
 ];
 
 const SQL_FUNCTIONS: &[&str] = &[
-    "COUNT", "SUM", "AVG", "MIN", "MAX", "COALESCE", "IFNULL", "NULLIF", "IF", "CONCAT",
-    "CONCAT_WS", "SUBSTRING", "LENGTH", "CHAR_LENGTH", "TRIM", "LOWER", "UPPER", "REPLACE",
-    "NOW", "CURDATE", "CURTIME", "DATE_FORMAT", "DATEDIFF", "DATE_ADD", "DATE_SUB",
-    "UNIX_TIMESTAMP", "FROM_UNIXTIME", "CAST", "CONVERT", "ROUND", "FLOOR", "CEIL", "ABS",
-    "JSON_EXTRACT", "JSON_UNQUOTE", "JSON_OBJECT", "JSON_ARRAY", "GROUP_CONCAT",
-    "ROW_NUMBER", "RANK", "DENSE_RANK",
+    "COUNT",
+    "SUM",
+    "AVG",
+    "MIN",
+    "MAX",
+    "COALESCE",
+    "IFNULL",
+    "NULLIF",
+    "IF",
+    "CONCAT",
+    "CONCAT_WS",
+    "SUBSTRING",
+    "LENGTH",
+    "CHAR_LENGTH",
+    "TRIM",
+    "LOWER",
+    "UPPER",
+    "REPLACE",
+    "NOW",
+    "CURDATE",
+    "CURTIME",
+    "DATE_FORMAT",
+    "DATEDIFF",
+    "DATE_ADD",
+    "DATE_SUB",
+    "UNIX_TIMESTAMP",
+    "FROM_UNIXTIME",
+    "CAST",
+    "CONVERT",
+    "ROUND",
+    "FLOOR",
+    "CEIL",
+    "ABS",
+    "JSON_EXTRACT",
+    "JSON_UNQUOTE",
+    "JSON_OBJECT",
+    "JSON_ARRAY",
+    "GROUP_CONCAT",
+    "ROW_NUMBER",
+    "RANK",
+    "DENSE_RANK",
 ];
 
 #[cfg(test)]
@@ -707,6 +823,9 @@ mod tests {
             lsp_types::Range::default(),
             &schema,
         );
-        assert_eq!(items.first().map(|i| i.label.as_str()), Some("total_amount"));
+        assert_eq!(
+            items.first().map(|i| i.label.as_str()),
+            Some("total_amount")
+        );
     }
 }

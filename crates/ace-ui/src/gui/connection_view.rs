@@ -4,6 +4,7 @@ use crate::gui::loading::{loading_bar, loading_spinner};
 use crate::gui::root::AceApp;
 use crate::gui::runtime::demo_connection;
 use crate::gui::theme::{favorite_tint, Palette};
+use crate::i18n::{connection_method_label, localize_form_error, t, t_str, timezone_label, Msg};
 use ace_core::{
     favorite_color_count, favorite_color_rgb, ConnectionInfo, ConnectionMethod, EngineKind,
     FavoriteNode, TimeZoneMode,
@@ -78,7 +79,7 @@ impl AceApp {
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.text)
-                        .child("Quick Connect"),
+                        .child(t(Msg::QuickConnect)),
                 )
                 .into_any_element(),
         );
@@ -116,7 +117,7 @@ impl AceApp {
                         .py(px(12.))
                         .text_xs()
                         .text_color(p.text_muted)
-                        .child("No matching favorites")
+                        .child(t(Msg::NoMatchingFavorites))
                         .into_any_element(),
                 );
             } else {
@@ -131,20 +132,16 @@ impl AceApp {
             .bg(p.sidebar_bg)
             // Search header
             .child(
-                div()
-                    .px(px(10.))
-                    .pt(px(10.))
-                    .pb(px(8.))
-                    .child(
-                        Input::new(&draft.inputs.favorites_search)
-                            .small()
-                            .cleanable(true)
-                            .prefix(
-                                Icon::new(Lucide::Search)
-                                    .size(px(13.))
-                                    .text_color(p.text_muted),
-                            ),
-                    ),
+                div().px(px(10.)).pt(px(10.)).pb(px(8.)).child(
+                    Input::new(&draft.inputs.favorites_search)
+                        .small()
+                        .cleanable(true)
+                        .prefix(
+                            Icon::new(Lucide::Search)
+                                .size(px(13.))
+                                .text_color(p.text_muted),
+                        ),
+                ),
             )
             // Scrollable favorites list
             .child(
@@ -178,7 +175,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Plus).size(px(13.)))
-                            .tooltip("Save current connection to Favorites")
+                            .tooltip(t(Msg::SaveCurrentConnectionToFavorites))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.save_current_favorite(cx);
                             })),
@@ -188,7 +185,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::FolderPlus).size(px(13.)))
-                            .tooltip("Add Favorites Group")
+                            .tooltip(t(Msg::AddFavoritesGroup))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_new_group_modal(window, cx);
                             })),
@@ -198,7 +195,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Copy).size(px(12.)))
-                            .tooltip("Duplicate selected favorite")
+                            .tooltip(t(Msg::DuplicateSelectedFavorite))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.duplicate_selected_favorite(window, cx);
                             })),
@@ -208,7 +205,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Minus).size(px(13.)))
-                            .tooltip("Remove selected favorite or group")
+                            .tooltip(t(Msg::RemoveSelectedFavoriteOrGroup))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.request_delete_selected_favorite(cx);
                             })),
@@ -219,7 +216,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Download).size(px(12.)))
-                            .tooltip("Import / Export Sequel Ace Favorites (.plist)")
+                            .tooltip(t(Msg::ImportExportSequelAceFavorites))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_favorites_plist_modal(window, cx);
                             })),
@@ -228,8 +225,8 @@ impl AceApp {
                         Button::new("fav-demo")
                             .ghost()
                             .xsmall()
-                            .label("Demo")
-                            .tooltip("Open bundled demo SQLite database")
+                            .label(t(Msg::Demo))
+                            .tooltip(t(Msg::OpenBundledDemoSqlite))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let demo = demo_connection();
                                 this.load_favorite(&demo, window, cx);
@@ -439,70 +436,94 @@ impl AceApp {
         let shows_ssl = engine != EngineKind::Sqlite && method != ConnectionMethod::AwsIam;
         let shows_ssl_files = shows_ssl && use_ssl;
 
-        let tz_label = tz.label();
+        let tz_label = timezone_label(&tz);
         let is_fixed_tz = matches!(tz, TimeZoneMode::Fixed(_));
 
         // Build method fields
         let mut method_fields: Vec<AnyElement> = Vec::new();
         if engine == EngineKind::Sqlite {
             method_fields.push(form_row(
-                "Database File",
+                t_str(Msg::DatabaseFile),
                 Input::new(&draft.inputs.database).small(),
                 p,
             ));
         } else {
             match method {
                 ConnectionMethod::Tcp => {
-                    method_fields.push(form_row("Host", Input::new(&draft.inputs.host).small(), p));
-                    method_fields.push(form_row("Username", Input::new(&draft.inputs.user).small(), p));
                     method_fields.push(form_row(
-                        "Password",
+                        t_str(Msg::Host),
+                        Input::new(&draft.inputs.host).small(),
+                        p,
+                    ));
+                    method_fields.push(form_row(
+                        t_str(Msg::Username),
+                        Input::new(&draft.inputs.user).small(),
+                        p,
+                    ));
+                    method_fields.push(form_row(
+                        t_str(Msg::Password),
                         Input::new(&draft.inputs.password).small().mask_toggle(),
                         p,
                     ));
                     method_fields.push(form_row(
-                        "Database",
+                        t_str(Msg::Database),
                         Input::new(&draft.inputs.database).small(),
                         p,
                     ));
-                    method_fields.push(form_row("Port", Input::new(&draft.inputs.port).small(), p));
+                    method_fields.push(form_row(
+                        t_str(Msg::Port),
+                        Input::new(&draft.inputs.port).small(),
+                        p,
+                    ));
                 }
                 ConnectionMethod::Socket => {
                     method_fields.push(form_row(
-                        "Socket",
+                        t_str(Msg::Socket),
                         Input::new(&draft.inputs.socket).small(),
                         p,
                     ));
-                    method_fields.push(form_row("Username", Input::new(&draft.inputs.user).small(), p));
                     method_fields.push(form_row(
-                        "Password",
+                        t_str(Msg::Username),
+                        Input::new(&draft.inputs.user).small(),
+                        p,
+                    ));
+                    method_fields.push(form_row(
+                        t_str(Msg::Password),
                         Input::new(&draft.inputs.password).small().mask_toggle(),
                         p,
                     ));
                     method_fields.push(form_row(
-                        "Database",
+                        t_str(Msg::Database),
                         Input::new(&draft.inputs.database).small(),
                         p,
                     ));
                 }
                 ConnectionMethod::SshTunnel => {
                     method_fields.push(form_row(
-                        "MySQL Host",
+                        t_str(Msg::MysqlHost),
                         Input::new(&draft.inputs.host).small(),
                         p,
                     ));
-                    method_fields.push(form_row("Username", Input::new(&draft.inputs.user).small(), p));
                     method_fields.push(form_row(
-                        "Password",
+                        t_str(Msg::Username),
+                        Input::new(&draft.inputs.user).small(),
+                        p,
+                    ));
+                    method_fields.push(form_row(
+                        t_str(Msg::Password),
                         Input::new(&draft.inputs.password).small().mask_toggle(),
                         p,
                     ));
                     method_fields.push(form_row(
-                        "Database",
+                        t_str(Msg::Database),
                         Input::new(&draft.inputs.database).small(),
                         p,
                     ));
-                    method_fields.push(form_row("Port", Input::new(&draft.inputs.port).small(), p));
+                    method_fields.push(form_row(
+                        t_str(Msg::Port),
+                        Input::new(&draft.inputs.port).small(),
+                        p,
+                    ));
                     method_fields.push(
                         div()
                             .w_full()
@@ -512,86 +533,106 @@ impl AceApp {
                             .into_any_element(),
                     );
                     method_fields.push(form_row(
-                        "SSH Host",
+                        t_str(Msg::SshHost),
                         Input::new(&draft.inputs.ssh_host).small(),
                         p,
                     ));
                     method_fields.push(form_row(
-                        "SSH User",
+                        t_str(Msg::SshUser),
                         Input::new(&draft.inputs.ssh_user).small(),
                         p,
                     ));
                     method_fields.push(form_row(
-                        "SSH Password",
+                        t_str(Msg::SshPassword),
                         Input::new(&draft.inputs.ssh_password).small().mask_toggle(),
                         p,
                     ));
                     method_fields.push(form_row(
-                        "SSH Key",
+                        t_str(Msg::SshKey),
                         Input::new(&draft.inputs.ssh_key).small(),
                         p,
                     ));
                     method_fields.push(form_row(
-                        "SSH Port",
+                        t_str(Msg::SshPort),
                         Input::new(&draft.inputs.ssh_port).small(),
                         p,
                     ));
                     method_fields.push(form_row(
-                        "Remote Socket",
+                        t_str(Msg::RemoteSocket),
                         Input::new(&draft.inputs.ssh_remote_socket).small(),
                         p,
                     ));
                 }
                 ConnectionMethod::AwsIam => {
-                    method_fields.push(form_row("Host", Input::new(&draft.inputs.host).small(), p));
-                    method_fields.push(form_row("Username", Input::new(&draft.inputs.user).small(), p));
                     method_fields.push(form_row(
-                        "Database",
+                        t_str(Msg::Host),
+                        Input::new(&draft.inputs.host).small(),
+                        p,
+                    ));
+                    method_fields.push(form_row(
+                        t_str(Msg::Username),
+                        Input::new(&draft.inputs.user).small(),
+                        p,
+                    ));
+                    method_fields.push(form_row(
+                        t_str(Msg::Database),
                         Input::new(&draft.inputs.database).small(),
                         p,
                     ));
-                    method_fields.push(form_row("Port", Input::new(&draft.inputs.port).small(), p));
                     method_fields.push(form_row(
-                        "AWS Profile",
+                        t_str(Msg::Port),
+                        Input::new(&draft.inputs.port).small(),
+                        p,
+                    ));
+                    method_fields.push(form_row(
+                        t_str(Msg::AwsProfile),
                         Input::new(&draft.inputs.aws_profile).small(),
                         p,
                     ));
                     method_fields.push(form_row(
-                        "Region",
+                        t_str(Msg::Region),
                         Input::new(&draft.inputs.aws_region).small(),
                         p,
                     ));
                 }
                 ConnectionMethod::Vault => {
-                    method_fields.push(form_row("Host", Input::new(&draft.inputs.host).small(), p));
                     method_fields.push(form_row(
-                        "Database",
+                        t_str(Msg::Host),
+                        Input::new(&draft.inputs.host).small(),
+                        p,
+                    ));
+                    method_fields.push(form_row(
+                        t_str(Msg::Database),
                         Input::new(&draft.inputs.database).small(),
                         p,
                     ));
-                    method_fields.push(form_row("Port", Input::new(&draft.inputs.port).small(), p));
                     method_fields.push(form_row(
-                        "Vault Host",
+                        t_str(Msg::Port),
+                        Input::new(&draft.inputs.port).small(),
+                        p,
+                    ));
+                    method_fields.push(form_row(
+                        t_str(Msg::VaultHost),
                         Input::new(&draft.inputs.vault_host).small(),
                         p,
                     ));
                     method_fields.push(form_row(
-                        "Vault Port",
+                        t_str(Msg::VaultPort),
                         Input::new(&draft.inputs.vault_port).small(),
                         p,
                     ));
                     method_fields.push(form_row(
-                        "OIDC Mount",
+                        t_str(Msg::OidcMount),
                         Input::new(&draft.inputs.vault_oidc).small(),
                         p,
                     ));
                     method_fields.push(form_row(
-                        "Vault Mount",
+                        t_str(Msg::VaultMount),
                         Input::new(&draft.inputs.vault_mount).small(),
                         p,
                     ));
                     method_fields.push(form_row(
-                        "Role",
+                        t_str(Msg::Role),
                         Input::new(&draft.inputs.vault_role).small(),
                         p,
                     ));
@@ -627,7 +668,7 @@ impl AceApp {
                                         div()
                                             .text_xs()
                                             .text_color(p.text_muted)
-                                            .child("Enter connection details below, or choose a favorite:"),
+                                            .child(t(Msg::EnterConnectionDetails)),
                                     )
                                     .child(
                                         h_flex()
@@ -743,19 +784,19 @@ impl AceApp {
                                                                 cx.notify();
                                                             },
                                                         ))
-                                                        .child(m.label())
+                                                        .child(connection_method_label(m_val))
                                                 })),
                                         )
                                     })
                                     // Name
                                     .child(form_row(
-                                        "Name",
+                                        t_str(Msg::Name),
                                         Input::new(&draft.inputs.name).small(),
                                         p,
                                     ))
                                     // Colour swatches
                                     .child(form_row(
-                                        "Colour",
+                                        t_str(Msg::Colour),
                                         h_flex()
                                             .h(px(26.))
                                             .gap(px(8.))
@@ -791,7 +832,7 @@ impl AceApp {
                                     // Timezone selector (MySQL/MariaDB/PG)
                                     .when(engine != EngineKind::Sqlite, |el| {
                                         el.child(form_row(
-                                            "Time Zone",
+                                            t_str(Msg::TimeZone),
                                             h_flex()
                                                 .w_full()
                                                 .gap(px(6.))
@@ -865,7 +906,7 @@ impl AceApp {
                                                                 div().w(px(164.)).flex_shrink_0().child(
                                                                     Checkbox::new("opt-ssl")
                                                                         .small()
-                                                                        .label("Require SSL")
+                                                                        .label(t(Msg::RequireSsl))
                                                                         .checked(use_ssl)
                                                                         .on_click(cx.listener(
                                                                             |this, checked: &bool, _, cx| {
@@ -881,7 +922,7 @@ impl AceApp {
                                                                 div().flex_1().child(
                                                                     Checkbox::new("opt-rsa")
                                                                         .small()
-                                                                        .label("Get Public Key")
+                                                                        .label(t(Msg::GetPublicKey))
                                                                         .checked(rsa)
                                                                         .on_click(cx.listener(
                                                                             |this, checked: &bool, _, cx| {
@@ -904,7 +945,7 @@ impl AceApp {
                                                                     div().w(px(164.)).flex_shrink_0().child(
                                                                         Checkbox::new("opt-ssl-verify")
                                                                             .small()
-                                                                            .label("Verify Server Cert")
+                                                                            .label(t(Msg::VerifyServerCert))
                                                                             .checked(verify_ssl)
                                                                             .on_click(cx.listener(
                                                                                 |this, checked: &bool, _, cx| {
@@ -928,7 +969,7 @@ impl AceApp {
                                                             div().w(px(164.)).flex_shrink_0().child(
                                                                 Checkbox::new("opt-compress")
                                                                     .small()
-                                                                    .label("Use Compression")
+                                                                    .label(t(Msg::UseCompression))
                                                                     .checked(compression)
                                                                     .on_click(cx.listener(
                                                                         |this, checked: &bool, _, cx| {
@@ -945,7 +986,7 @@ impl AceApp {
                                                             div().flex_1().child(
                                                                 Checkbox::new("opt-local-infile")
                                                                     .small()
-                                                                    .label("LOCAL DATA INFILE")
+                                                                    .label(t(Msg::LocalDataInfile))
                                                                     .checked(local_infile)
                                                                     .on_click(cx.listener(
                                                                         |this, checked: &bool, _, cx| {
@@ -963,7 +1004,7 @@ impl AceApp {
                                                     h_flex().w_full().items_center().child(
                                                         Checkbox::new("opt-cleartext")
                                                             .small()
-                                                            .label("Enable Cleartext Plugin (insecure)")
+                                                            .label(t(Msg::EnableCleartextPlugin))
                                                             .checked(cleartext)
                                                             .on_click(cx.listener(
                                                                 |this, checked: &bool, _, cx| {
@@ -986,17 +1027,17 @@ impl AceApp {
                                                 .pt(px(4.))
                                                 .gap(px(6.))
                                                 .child(form_row(
-                                                    "CA Cert",
+                                                    t_str(Msg::CaCert),
                                                     Input::new(&draft.inputs.ssl_ca).small(),
                                                     p,
                                                 ))
                                                 .child(form_row(
-                                                    "Certificate",
+                                                    t_str(Msg::Certificate),
                                                     Input::new(&draft.inputs.ssl_cert).small(),
                                                     p,
                                                 ))
                                                 .child(form_row(
-                                                    "Key File",
+                                                    t_str(Msg::KeyFile),
                                                     Input::new(&draft.inputs.ssl_key).small(),
                                                     p,
                                                 )),
@@ -1032,7 +1073,7 @@ impl AceApp {
                                                         .overflow_hidden()
                                                         .text_xs()
                                                         .text_color(p.danger)
-                                                        .child(err),
+                                                        .child(localize_form_error(&err)),
                                                 ),
                                         )
                                     })
@@ -1087,7 +1128,7 @@ impl AceApp {
                                                     .outline()
                                                     .small()
                                                     .loading(testing)
-                                                    .label("Test Connection")
+                                                    .label(t(Msg::TestConnection))
                                                     .on_click(cx.listener(|this, _, window, cx| {
                                                         this.test_active_connection(window, cx);
                                                     })),
@@ -1097,9 +1138,9 @@ impl AceApp {
                                                     .ghost()
                                                     .small()
                                                     .label(if is_selected_fav {
-                                                        "Save Changes"
+                                                        t_str(Msg::SaveChanges)
                                                     } else {
-                                                        "Add to Favorites"
+                                                        t_str(Msg::AddToFavorites)
                                                     })
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.save_current_favorite(cx);
@@ -1133,9 +1174,9 @@ impl AceApp {
                                                         ))
                                                     })
                                                     .child(if connecting {
-                                                        "Connecting…"
+                                                        t_str(Msg::Connecting)
                                                     } else {
-                                                        "Connect"
+                                                        t_str(Msg::Connect)
                                                     }),
                                             ),
                                     ),

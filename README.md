@@ -37,7 +37,7 @@ What you can do in the current tree:
 - A bundled demo SQLite database (`demo/demo.db`) so you can open the app
   without a server.
 - CLI export of query results as SQL, CSV, XML, HTML, DOT, or JSON.
-- English and Simplified Chinese UI strings.
+- English and Simplified Chinese UI. The default follows the OS locale (`zh*` starts in Chinese); switch any time from the tab-bar language button or the View menu. The choice is stored as `general.language` in `settings.toml`.
 - `ace update-check` can query GitHub's latest release tag. It does **not**
   download or install updates, and there is no release to check against yet.
 

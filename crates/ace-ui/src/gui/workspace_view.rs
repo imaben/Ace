@@ -3,11 +3,13 @@
 //! and the collapsible bottom SQL Query Console.
 
 use crate::gui::loading::{loading_inline, loading_pane, loading_pane_empty};
+use crate::gui::root::apply_locale;
 use crate::gui::root::AceApp;
 use crate::gui::shortcuts::mod_shortcut;
 use crate::gui::state::{QueryDrawerTab, WorkspaceSession};
 use crate::gui::theme::{favorite_tint, Palette};
 use crate::gui::window_tabs::can_close_tab;
+use crate::i18n::{current_locale, t, t_str, tf, Locale, Msg};
 use crate::views::MainViewTab;
 use ace_driver::meta::ObjectKind;
 use gpui_kit::assets::IconName as Lucide;
@@ -40,16 +42,12 @@ impl AceApp {
                     .items_center()
                     .when(!cfg!(target_os = "macos"), |el| {
                         el.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .mr(px(4.))
-                                .child(
-                                    img("icons/ace-64.png")
-                                        .size(px(18.))
-                                        .rounded(px(4.))
-                                        .flex_shrink_0(),
-                                ),
+                            div().flex().items_center().mr(px(4.)).child(
+                                img("icons/ace-64.png")
+                                    .size(px(18.))
+                                    .rounded(px(4.))
+                                    .flex_shrink_0(),
+                            ),
                         )
                     })
                     .children(self.tabs.iter().enumerate().map(|(idx, tab)| {
@@ -70,9 +68,7 @@ impl AceApp {
                             .rounded(px(6.))
                             .cursor_pointer()
                             .when(is_active, |el| {
-                                el.bg(p.toolbar_bg)
-                                    .border_1()
-                                    .border_color(p.border)
+                                el.bg(p.toolbar_bg).border_1().border_color(p.border)
                             })
                             .when(!is_active, |el| el.hover(|h| h.bg(p.hover_bg)))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -91,7 +87,11 @@ impl AceApp {
                                 None => div()
                                     .size(px(7.))
                                     .rounded(px(4.))
-                                    .bg(if connected { p.success } else { p.text_disabled })
+                                    .bg(if connected {
+                                        p.success
+                                    } else {
+                                        p.text_disabled
+                                    })
                                     .flex_shrink_0()
                                     .into_any_element(),
                             })
@@ -145,7 +145,10 @@ impl AceApp {
                                     .ghost()
                                     .xsmall()
                                     .icon(Icon::new(Lucide::Plus).size(px(12.)))
-                                    .tooltip(format!("New Connection Tab ({})", mod_shortcut("T")))
+                                    .tooltip(tf(
+                                        Msg::NewConnectionTabShortcut,
+                                        &[("shortcut", &mod_shortcut("T"))],
+                                    ))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.new_tab(window, cx);
                                     })),
@@ -164,16 +167,42 @@ impl AceApp {
                                     .ghost()
                                     .xsmall()
                                     .icon(
-                                        Icon::new(if p.is_dark { Lucide::Sun } else { Lucide::Moon })
-                                            .size(px(13.)),
+                                        Icon::new(if p.is_dark {
+                                            Lucide::Sun
+                                        } else {
+                                            Lucide::Moon
+                                        })
+                                        .size(px(13.)),
                                     )
                                     .tooltip(if p.is_dark {
-                                        "Switch to Light Theme"
+                                        t_str(Msg::SwitchToLightTheme)
                                     } else {
-                                        "Switch to Dark Theme"
+                                        t_str(Msg::SwitchToDarkTheme)
                                     })
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_theme(window, cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .occlude()
+                            .mr(px(8.))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .child(
+                                Button::new("global-language-toggle")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(current_locale().badge())
+                                    .tooltip(t(Msg::SwitchLanguage))
+                                    .on_click(cx.listener(|_this, _, _window, cx| {
+                                        let next = match current_locale() {
+                                            Locale::English => Locale::ChineseSimplified,
+                                            Locale::ChineseSimplified => Locale::English,
+                                        };
+                                        apply_locale(next, cx);
                                     })),
                             ),
                     ),
@@ -207,7 +236,7 @@ impl AceApp {
                         div()
                             .text_xs()
                             .text_color(p.text_disabled)
-                            .child("Choose Database…"),
+                            .child(t(Msg::ChooseDatabase)),
                     ),
             )
             .child(div().w(px(1.)).h(px(18.)).bg(p.hairline))
@@ -224,16 +253,11 @@ impl AceApp {
                         div()
                             .text_xs()
                             .text_color(p.text_disabled)
-                            .child(tab.label()),
+                            .child(tab.localized_label()),
                     )
             }))
             .child(div().flex_1())
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(p.text_disabled)
-                    .child("Ace"),
-            )
+            .child(div().text_xs().text_color(p.text_disabled).child("Ace"))
             .into_any_element()
     }
 
@@ -273,20 +297,16 @@ impl AceApp {
             .when_some(tint, |el, c| el.child(div().w_full().h(px(2.5)).bg(c)))
             .child(toolbar)
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(
-                        h_resizable("workspace-main-split")
-                            .child(
-                                resizable_panel()
-                                    .size(px(228.))
-                                    .size_range(px(160.)..px(380.))
-                                    .child(sidebar),
-                            )
-                            .child(resizable_panel().child(right_pane)),
-                    ),
+                div().flex_1().min_h_0().w_full().child(
+                    h_resizable("workspace-main-split")
+                        .child(
+                            resizable_panel()
+                                .size(px(228.))
+                                .size_range(px(160.)..px(380.))
+                                .child(sidebar),
+                        )
+                        .child(resizable_panel().child(right_pane)),
+                ),
             )
             .into_any_element()
     }
@@ -322,7 +342,7 @@ impl AceApp {
                         div().flex_1().min_w_0().child(
                             Select::new(&session.db_select)
                                 .small()
-                                .placeholder("Choose Database…")
+                                .placeholder(t(Msg::ChooseDatabase))
                                 .menu_width(px(220.)),
                         ),
                     )
@@ -332,7 +352,7 @@ impl AceApp {
                                 .ghost()
                                 .xsmall()
                                 .icon(Icon::new(Lucide::Plus).size(px(12.)))
-                                .tooltip("Add Database")
+                                .tooltip(t(Msg::AddDatabase))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.open_add_database_modal(window, cx);
                                 })),
@@ -342,7 +362,7 @@ impl AceApp {
                                 .ghost()
                                 .xsmall()
                                 .icon(Icon::new(Lucide::Minus).size(px(12.)))
-                                .tooltip("Drop Current Database")
+                                .tooltip(t(Msg::DropCurrentDatabase))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.request_drop_current_database(cx);
                                 })),
@@ -354,7 +374,7 @@ impl AceApp {
                             .xsmall()
                             .loading(session.loading.objects())
                             .icon(Icon::new(Lucide::RefreshCw).size(px(12.)))
-                            .tooltip("Refresh Databases & Tables")
+                            .tooltip(t(Msg::RefreshDatabasesTables))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.refresh_databases_and_tables(window, cx);
                             })),
@@ -362,42 +382,39 @@ impl AceApp {
             )
             .child(div().w(px(1.)).h(px(20.)).bg(p.hairline))
             // Center: 6 Sequel Ace view buttons
-            .child(
-                h_flex()
-                    .gap(px(2.))
-                    .items_center()
-                    .children(MainViewTab::all().iter().enumerate().map(|(i, tab)| {
-                        let mode = *tab;
-                        let selected = active_tab == mode;
-                        h_flex()
-                            .id(SharedString::from(format!("view-tab-{}", mode.label())))
-                            .h(px(28.))
-                            .px(px(9.))
-                            .gap(px(5.))
-                            .items_center()
-                            .rounded(px(6.))
-                            .cursor_pointer()
-                            .when(selected, |el| {
-                                el.bg(p.accent_subtle)
-                                    .text_color(p.accent)
-                                    .font_weight(FontWeight::MEDIUM)
-                            })
-                            .when(!selected, |el| {
-                                el.text_color(p.text_secondary)
-                                    .hover(|h| h.bg(p.hover_bg).text_color(p.text))
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_main_tab(mode, cx);
-                            }))
-                            .child(
-                                Icon::new(tab_icon(mode))
-                                    .size(px(13.))
-                                    .text_color(if selected { p.accent } else { p.text_muted }),
-                            )
-                            .child(div().text_xs().child(mode.label()))
-                            .when(false, |el| el.child(format!("{}", i + 1)))
-                    })),
-            )
+            .child(h_flex().gap(px(2.)).items_center().children(
+                MainViewTab::all().iter().enumerate().map(|(i, tab)| {
+                    let mode = *tab;
+                    let selected = active_tab == mode;
+                    h_flex()
+                        .id(SharedString::from(format!("view-tab-{}", mode.stable_id())))
+                        .h(px(28.))
+                        .px(px(9.))
+                        .gap(px(5.))
+                        .items_center()
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .when(selected, |el| {
+                            el.bg(p.accent_subtle)
+                                .text_color(p.accent)
+                                .font_weight(FontWeight::MEDIUM)
+                        })
+                        .when(!selected, |el| {
+                            el.text_color(p.text_secondary)
+                                .hover(|h| h.bg(p.hover_bg).text_color(p.text))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_main_tab(mode, cx);
+                        }))
+                        .child(
+                            Icon::new(tab_icon(mode))
+                                .size(px(13.))
+                                .text_color(if selected { p.accent } else { p.text_muted }),
+                        )
+                        .child(div().text_xs().child(mode.localized_label()))
+                        .when(false, |el| el.child(format!("{}", i + 1)))
+                }),
+            ))
             .child(div().flex_1())
             // Status summary / active loading pill
             .child(if session.loading.is_any() {
@@ -430,9 +447,9 @@ impl AceApp {
                             } else {
                                 String::new()
                             })
-                            .tooltip(format!(
-                                "Toggle SQL Console ({})",
-                                mod_shortcut("Shift+C")
+                            .tooltip(tf(
+                                Msg::ToggleSqlConsoleShortcut,
+                                &[("shortcut", &mod_shortcut("Shift+C"))],
                             ))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.toggle_console(cx);
@@ -443,7 +460,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Download).size(px(13.)))
-                            .tooltip("Export Table / Results (SQL, CSV, JSON, XML)")
+                            .tooltip(t(Msg::ExportTableOrResults))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_export_modal(window, cx);
                             })),
@@ -453,7 +470,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Upload).size(px(13.)))
-                            .tooltip("Import SQL File")
+                            .tooltip(t(Msg::ImportSqlFile))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_import_modal(window, cx);
                             })),
@@ -463,7 +480,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Activity).size(px(13.)))
-                            .tooltip("Server Processlist, Variables, Users & Info")
+                            .tooltip(t(Msg::ServerToolsTooltip))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_server_tools_modal(window, cx);
                             })),
@@ -473,7 +490,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::LogOut).size(px(13.)))
-                            .tooltip("Disconnect")
+                            .tooltip(t(Msg::Disconnect))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.disconnect_active_tab(cx);
                             })),
@@ -526,7 +543,7 @@ impl AceApp {
 
         let mut rows: Vec<AnyElement> = Vec::new();
 
-        let mut push_section = |title: &'static str,
+        let mut push_section = |title: SharedString,
                                 items: &[&ace_driver::meta::DatabaseObject],
                                 prefix: &'static str| {
             if items.is_empty() {
@@ -573,11 +590,11 @@ impl AceApp {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.select_table(click_name.clone(), window, cx);
                         }))
-                        .child(
-                            Icon::new(icon)
-                                .size(px(12.))
-                                .text_color(if is_sel { p.accent } else { p.text_muted }),
-                        )
+                        .child(Icon::new(icon).size(px(12.)).text_color(if is_sel {
+                            p.accent
+                        } else {
+                            p.text_muted
+                        }))
                         .child(
                             div()
                                 .flex_1()
@@ -612,10 +629,10 @@ impl AceApp {
             }
         };
 
-        push_section("PINNED", &pinned_objs, "pin");
-        push_section("TABLES", &tables, "tbl");
-        push_section("VIEWS", &views, "vw");
-        push_section("ROUTINES", &routines, "fn");
+        push_section(t(Msg::SectionPinned), &pinned_objs, "pin");
+        push_section(t(Msg::SectionTables), &tables, "tbl");
+        push_section(t(Msg::SectionViews), &views, "vw");
+        push_section(t(Msg::SectionRoutines), &routines, "fn");
 
         if rows.is_empty() {
             rows.push(
@@ -625,11 +642,11 @@ impl AceApp {
                     .text_xs()
                     .text_color(p.text_muted)
                     .child(if session.current_db.is_empty() {
-                        "Choose a database above"
+                        t(Msg::ChooseADatabaseAbove)
                     } else if filter.is_empty() {
-                        "No tables in this database"
+                        t(Msg::NoTablesInDatabase)
                     } else {
-                        "No matching objects"
+                        t(Msg::NoMatchingObjects)
                     })
                     .into_any_element(),
             );
@@ -661,19 +678,16 @@ impl AceApp {
                     "sidebar-objects-loading",
                     session.loading.objects(),
                     session.objects.is_empty(),
-                    "Loading tables…",
+                    t(Msg::LoadingTables),
                     p,
-                    div()
-                        .size_full()
-                        .overflow_y_scrollbar()
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .px(px(5.))
-                                .pb(px(10.))
-                                .gap(px(1.))
-                                .children(rows),
-                        ),
+                    div().size_full().overflow_y_scrollbar().child(
+                        v_flex()
+                            .w_full()
+                            .px(px(5.))
+                            .pb(px(10.))
+                            .gap(px(1.))
+                            .children(rows),
+                    ),
                 )),
             )
             // Bottom action bar (+ Add Table, - Drop Table, Pin, Refresh, count)
@@ -692,7 +706,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Plus).size(px(13.)))
-                            .tooltip("New Table")
+                            .tooltip(t(Msg::NewTable))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_add_table_modal(window, cx);
                             })),
@@ -702,7 +716,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Minus).size(px(13.)))
-                            .tooltip("Drop Selected Table")
+                            .tooltip(t(Msg::DropSelectedTable))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.request_drop_selected_table(cx);
                             })),
@@ -720,7 +734,7 @@ impl AceApp {
                                 })
                                 .size(px(12.)),
                             )
-                            .tooltip("Pin / Unpin Selected Table")
+                            .tooltip(t(Msg::PinUnpinSelectedTable))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.toggle_pin_selected_table(cx);
                             })),
@@ -731,7 +745,7 @@ impl AceApp {
                             .xsmall()
                             .loading(session.loading.objects())
                             .icon(Icon::new(Lucide::RefreshCw).size(px(12.)))
-                            .tooltip("Refresh Tables")
+                            .tooltip(t(Msg::RefreshTables))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.refresh_current_database_objects(window, cx);
                             })),
@@ -742,7 +756,10 @@ impl AceApp {
                             .pr(px(4.))
                             .text_size(px(11.))
                             .text_color(p.text_muted)
-                            .child(format!("{} items", session.objects.len())),
+                            .child(tf(
+                                Msg::ItemsCount,
+                                &[("count", &session.objects.len().to_string())],
+                            )),
                     ),
             )
             .into_any_element()
@@ -773,7 +790,7 @@ impl AceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if session.selected_table.is_none() {
-            return empty_view("Select a table from the sidebar to inspect its structure", p);
+            return empty_view(t(Msg::SelectTableToInspectStructure), p);
         }
         let col_count = session
             .table_meta
@@ -791,13 +808,17 @@ impl AceApp {
         let columns_pane = v_flex()
             .size_full()
             .bg(p.window_bg)
-            .child(section_header("Columns", Some(format!("{col_count}")), p))
+            .child(section_header(
+                t(Msg::Columns),
+                Some(format!("{col_count}")),
+                p,
+            ))
             .child(
                 div().flex_1().min_h_0().w_full().child(loading_pane(
                     "structure-cols-loading",
                     struct_loading,
                     col_count == 0,
-                    "Loading structure…",
+                    t(Msg::LoadingStructure),
                     p,
                     DataTable::new(&session.structure_table)
                         .stripe(true)
@@ -820,7 +841,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Plus).size(px(12.)))
-                            .label("Add Column")
+                            .label(t(Msg::AddColumn))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_add_column_modal(window, cx);
                             })),
@@ -830,7 +851,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Pencil).size(px(12.)))
-                            .label("Edit")
+                            .label(t(Msg::Edit))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_edit_selected_column_modal(window, cx);
                             })),
@@ -840,7 +861,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Minus).size(px(12.)))
-                            .label("Drop")
+                            .label(t(Msg::Drop))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.request_drop_selected_column(cx);
                             })),
@@ -852,7 +873,7 @@ impl AceApp {
                             .xsmall()
                             .loading(struct_loading)
                             .icon(Icon::new(Lucide::RefreshCw).size(px(12.)))
-                            .tooltip("Reload Table Structure")
+                            .tooltip(t(Msg::ReloadTableStructure))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.reload_selected_table(window, cx);
                             })),
@@ -862,13 +883,17 @@ impl AceApp {
         let indexes_pane = v_flex()
             .size_full()
             .bg(p.window_bg)
-            .child(section_header("Indexes", Some(format!("{idx_count}")), p))
+            .child(section_header(
+                t(Msg::Indexes),
+                Some(format!("{idx_count}")),
+                p,
+            ))
             .child(
                 div().flex_1().min_h_0().w_full().child(loading_pane(
                     "structure-idx-loading",
                     struct_loading,
                     idx_count == 0,
-                    "Loading indexes…",
+                    t(Msg::LoadingIndexes),
                     p,
                     DataTable::new(&session.index_table)
                         .stripe(true)
@@ -891,7 +916,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Plus).size(px(12.)))
-                            .label("Add Index")
+                            .label(t(Msg::AddIndex))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_add_index_modal(window, cx);
                             })),
@@ -901,7 +926,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Minus).size(px(12.)))
-                            .label("Drop")
+                            .label(t(Msg::Drop))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.request_drop_selected_index(cx);
                             })),
@@ -932,7 +957,7 @@ impl AceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if session.selected_table.is_none() {
-            return empty_view("Select a table from the sidebar to browse rows", p);
+            return empty_view(t(Msg::SelectTableToBrowseRows), p);
         }
 
         let offset = session.page_offset;
@@ -946,7 +971,10 @@ impl AceApp {
 
         let selected_cell_label = session.selected_cell.and_then(|(r, c)| {
             let col_name = session.content_columns.get(c)?;
-            Some(format!("Row {} • {col_name}", offset + r + 1))
+            Some(tf(
+                Msg::RowColumn,
+                &[("row", &(offset + r + 1).to_string()), ("column", col_name)],
+            ))
         });
 
         v_flex()
@@ -972,7 +1000,7 @@ impl AceApp {
                         div().w(px(155.)).child(
                             Select::new(&session.filter_col_select)
                                 .small()
-                                .placeholder("Column / WHERE")
+                                .placeholder(t(Msg::ColumnOrWhere))
                                 .menu_width(px(180.)),
                         ),
                     )
@@ -995,7 +1023,7 @@ impl AceApp {
                             .primary()
                             .xsmall()
                             .loading(content_loading)
-                            .label("Filter")
+                            .label(t(Msg::Filter))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.apply_content_filter(window, cx);
                             })),
@@ -1006,7 +1034,7 @@ impl AceApp {
                                 .ghost()
                                 .xsmall()
                                 .icon(Icon::new(Lucide::RotateCcw).size(px(12.)))
-                                .label("Reset")
+                                .label(t(Msg::Reset))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.clear_content_filter(window, cx);
                                 })),
@@ -1019,7 +1047,7 @@ impl AceApp {
                     "content-rows-loading",
                     content_loading,
                     loaded == 0,
-                    "Loading rows…",
+                    t(Msg::LoadingRows),
                     p,
                     DataTable::new(&session.content_table)
                         .stripe(true)
@@ -1060,7 +1088,7 @@ impl AceApp {
                             Button::new("cell-save")
                                 .primary()
                                 .xsmall()
-                                .label("Save")
+                                .label(t(Msg::Save))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.save_inline_cell_edit(false, window, cx);
                                 })),
@@ -1070,7 +1098,7 @@ impl AceApp {
                                 .outline()
                                 .xsmall()
                                 .label("NULL")
-                                .tooltip("Set selected cell to SQL NULL")
+                                .tooltip(t(Msg::SetCellToNull))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.save_inline_cell_edit(true, window, cx);
                                 })),
@@ -1080,7 +1108,7 @@ impl AceApp {
                                 .ghost()
                                 .xsmall()
                                 .icon(Icon::new(Lucide::Maximize2).size(px(12.)))
-                                .tooltip("Open Multi-line Field Editor (or double-click cell)")
+                                .tooltip(t(Msg::OpenMultilineFieldEditor))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.open_selected_cell_editor(window, cx);
                                 })),
@@ -1090,7 +1118,7 @@ impl AceApp {
                                 .ghost()
                                 .xsmall()
                                 .icon(Icon::new(Lucide::Copy).size(px(12.)))
-                                .tooltip("Copy cell value")
+                                .tooltip(t(Msg::CopyCellValue))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.copy_selected_cell(cx);
                                 })),
@@ -1113,7 +1141,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Plus).size(px(13.)))
-                            .tooltip("Insert Row")
+                            .tooltip(t(Msg::InsertRow))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_insert_row_modal(window, cx);
                             })),
@@ -1123,7 +1151,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Minus).size(px(13.)))
-                            .tooltip("Delete Selected Row")
+                            .tooltip(t(Msg::DeleteSelectedRow))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.request_delete_selected_row(cx);
                             })),
@@ -1133,7 +1161,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Copy).size(px(12.)))
-                            .tooltip("Duplicate Selected Row")
+                            .tooltip(t(Msg::DuplicateSelectedRow))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.duplicate_selected_row(window, cx);
                             })),
@@ -1142,8 +1170,8 @@ impl AceApp {
                         Button::new("cnt-copy-insert")
                             .ghost()
                             .xsmall()
-                            .label("Copy SQL")
-                            .tooltip("Copy selected row as SQL INSERT statement")
+                            .label(t(Msg::CopySql))
+                            .tooltip(t(Msg::CopyRowAsInsert))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.copy_selected_row_as_insert(cx);
                             })),
@@ -1154,7 +1182,7 @@ impl AceApp {
                             .xsmall()
                             .loading(content_loading)
                             .icon(Icon::new(Lucide::RefreshCw).size(px(12.)))
-                            .tooltip("Reload Content")
+                            .tooltip(t(Msg::ReloadContent))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.load_content_page(offset, window, cx);
                             })),
@@ -1165,8 +1193,8 @@ impl AceApp {
                         Button::new("cnt-limit")
                             .ghost()
                             .xsmall()
-                            .label(format!("Limit: {page}"))
-                            .tooltip("Cycle page size (100 / 500 / 1000)")
+                            .label(tf(Msg::LimitPage, &[("page", &page.to_string())]))
+                            .tooltip(t(Msg::CyclePageSize))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.cycle_page_size(window, cx);
                             })),
@@ -1189,9 +1217,16 @@ impl AceApp {
                             .text_size(px(11.))
                             .text_color(p.text_secondary)
                             .child(if loaded == 0 {
-                                format!("0 of {total} rows")
+                                tf(Msg::RowsOfTotalZero, &[("total", &total.to_string())])
                             } else {
-                                format!("{}–{} of {total} rows", offset + 1, offset + loaded)
+                                tf(
+                                    Msg::RowsOfTotal,
+                                    &[
+                                        ("start", &(offset + 1).to_string()),
+                                        ("end", &(offset + loaded).to_string()),
+                                        ("total", &total.to_string()),
+                                    ],
+                                )
                             }),
                     )
                     .child(
@@ -1217,7 +1252,7 @@ impl AceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if session.selected_table.is_none() {
-            return empty_view("Select a table from the sidebar to view foreign key relations", p);
+            return empty_view(t(Msg::SelectTableForRelations), p);
         }
         let count = session
             .table_meta
@@ -1229,13 +1264,17 @@ impl AceApp {
         v_flex()
             .size_full()
             .bg(p.window_bg)
-            .child(section_header("Foreign Key Relations", Some(format!("{count}")), p))
+            .child(section_header(
+                t(Msg::ForeignKeyRelations),
+                Some(format!("{count}")),
+                p,
+            ))
             .child(
                 div().flex_1().min_h_0().w_full().child(loading_pane(
                     "relations-loading",
                     struct_loading,
                     count == 0,
-                    "Loading relations…",
+                    t(Msg::LoadingRelations),
                     p,
                     DataTable::new(&session.relation_table)
                         .stripe(true)
@@ -1258,7 +1297,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Plus).size(px(12.)))
-                            .label("Add Relation")
+                            .label(t(Msg::AddRelation))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_add_foreign_key_modal(window, cx);
                             })),
@@ -1268,7 +1307,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Minus).size(px(12.)))
-                            .label("Drop")
+                            .label(t(Msg::Drop))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.request_drop_selected_relation(cx);
                             })),
@@ -1297,20 +1336,20 @@ impl AceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if session.selected_table.is_none() {
-            return empty_view("Select a table from the sidebar to view triggers", p);
+            return empty_view(t(Msg::SelectTableForTriggers), p);
         }
         let selected_stmt = session
             .selected_trigger_row
             .and_then(|i| session.triggers.get(i))
             .map(|t| t.statement.clone())
-            .unwrap_or_else(|| "Select a trigger above to view its full definition.".into());
+            .unwrap_or_else(|| t_str(Msg::SelectTriggerToViewDefinition).to_string());
         let struct_loading = session.loading.structure();
 
         let top = v_flex()
             .size_full()
             .bg(p.window_bg)
             .child(section_header(
-                "Triggers",
+                t(Msg::TabTriggers),
                 Some(format!("{}", session.triggers.len())),
                 p,
             ))
@@ -1319,7 +1358,7 @@ impl AceApp {
                     "triggers-loading",
                     struct_loading,
                     session.triggers.is_empty(),
-                    "Loading triggers…",
+                    t(Msg::LoadingTriggers),
                     p,
                     DataTable::new(&session.trigger_table)
                         .stripe(true)
@@ -1342,7 +1381,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Plus).size(px(12.)))
-                            .label("Add Trigger")
+                            .label(t(Msg::AddTrigger))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_add_trigger_modal(window, cx);
                             })),
@@ -1352,7 +1391,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Minus).size(px(12.)))
-                            .label("Drop")
+                            .label(t(Msg::Drop))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.request_drop_selected_trigger(cx);
                             })),
@@ -1373,7 +1412,7 @@ impl AceApp {
         let preview = v_flex()
             .size_full()
             .bg(p.window_bg)
-            .child(section_header("Trigger Statement", None, p))
+            .child(section_header(t(Msg::TriggerStatement), None, p))
             .child(
                 div()
                     .flex_1()
@@ -1416,15 +1455,12 @@ impl AceApp {
         let struct_loading = session.loading.structure();
         let Some(meta) = &session.table_meta else {
             if session.selected_table.is_some() && struct_loading {
-                return loading_pane_empty("table-info-loading", "Loading table info…", p);
+                return loading_pane_empty("table-info-loading", t(Msg::LoadingTableInfo), p);
             }
-            return empty_view("Select a table from the sidebar to view table info", p);
+            return empty_view(t(Msg::SelectTableForTableInfo), p);
         };
         let is_sqlite = session.info.engine == ace_core::EngineKind::Sqlite;
-        let create_sql = meta
-            .create_sql
-            .clone()
-            .unwrap_or_else(|| "—".into());
+        let create_sql = meta.create_sql.clone().unwrap_or_else(|| "—".into());
         let create_sql_copy = create_sql.clone();
         let row_count_text = session
             .row_count
@@ -1464,10 +1500,7 @@ impl AceApp {
                                         div()
                                             .text_xs()
                                             .text_color(p.text_muted)
-                                            .child(format!(
-                                                "{}.{}",
-                                                meta.database, meta.name
-                                            )),
+                                            .child(format!("{}.{}", meta.database, meta.name)),
                                     ),
                             )
                             .child(
@@ -1477,7 +1510,7 @@ impl AceApp {
                                         Button::new("info-rename")
                                             .outline()
                                             .xsmall()
-                                            .label("Rename…")
+                                            .label(t(Msg::RenameEllipsis))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.open_rename_table_modal(window, cx);
                                             })),
@@ -1487,27 +1520,39 @@ impl AceApp {
                                             Button::new("info-optimize")
                                                 .outline()
                                                 .xsmall()
-                                                .label("Optimize")
+                                                .label(t(Msg::Optimize))
                                                 .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.run_table_maintenance("OPTIMIZE TABLE", window, cx);
+                                                    this.run_table_maintenance(
+                                                        "OPTIMIZE TABLE",
+                                                        window,
+                                                        cx,
+                                                    );
                                                 })),
                                         )
                                         .child(
                                             Button::new("info-analyze")
                                                 .outline()
                                                 .xsmall()
-                                                .label("Analyze")
+                                                .label(t(Msg::Analyze))
                                                 .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.run_table_maintenance("ANALYZE TABLE", window, cx);
+                                                    this.run_table_maintenance(
+                                                        "ANALYZE TABLE",
+                                                        window,
+                                                        cx,
+                                                    );
                                                 })),
                                         )
                                         .child(
                                             Button::new("info-check")
                                                 .outline()
                                                 .xsmall()
-                                                .label("Check")
+                                                .label(t(Msg::Check))
                                                 .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.run_table_maintenance("CHECK TABLE", window, cx);
+                                                    this.run_table_maintenance(
+                                                        "CHECK TABLE",
+                                                        window,
+                                                        cx,
+                                                    );
                                                 })),
                                         )
                                     })
@@ -1515,7 +1560,7 @@ impl AceApp {
                                         Button::new("info-truncate")
                                             .danger()
                                             .xsmall()
-                                            .label("Truncate…")
+                                            .label(t(Msg::TruncateEllipsis))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.request_truncate_selected_table(cx);
                                             })),
@@ -1532,22 +1577,26 @@ impl AceApp {
                             .border_color(p.border)
                             .p(px(14.))
                             .gap(px(8.))
-                            .child(info_kv("Engine", meta.engine.as_deref().unwrap_or("—"), p))
-                            .child(info_kv("Encoding", meta.charset.as_deref().unwrap_or("—"), p))
-                            .child(info_kv("Collation", meta.collation.as_deref().unwrap_or("—"), p))
-                            .child(info_kv("Row Count", &row_count_text, p))
                             .child(info_kv(
-                                "Columns",
-                                &meta.columns.len().to_string(),
+                                t(Msg::Engine),
+                                meta.engine.as_deref().unwrap_or("—"),
                                 p,
                             ))
                             .child(info_kv(
-                                "Indexes",
-                                &meta.indexes.len().to_string(),
+                                t(Msg::Encoding),
+                                meta.charset.as_deref().unwrap_or("—"),
                                 p,
                             ))
                             .child(info_kv(
-                                "Auto Increment",
+                                t(Msg::Collation),
+                                meta.collation.as_deref().unwrap_or("—"),
+                                p,
+                            ))
+                            .child(info_kv(t(Msg::RowCount), &row_count_text, p))
+                            .child(info_kv(t(Msg::Columns), &meta.columns.len().to_string(), p))
+                            .child(info_kv(t(Msg::Indexes), &meta.indexes.len().to_string(), p))
+                            .child(info_kv(
+                                t(Msg::AutoIncrement),
                                 &meta
                                     .auto_increment
                                     .map(|n| n.to_string())
@@ -1566,18 +1615,16 @@ impl AceApp {
                                                 .w(px(120.))
                                                 .text_xs()
                                                 .text_color(p.text_muted)
-                                                .child("Comment"),
+                                                .child(t(Msg::Comment)),
                                         )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .child(Input::new(&session.table_comment_input).small()),
-                                        )
+                                        .child(div().flex_1().child(
+                                            Input::new(&session.table_comment_input).small(),
+                                        ))
                                         .child(
                                             Button::new("info-save-comment")
                                                 .outline()
                                                 .xsmall()
-                                                .label("Save")
+                                                .label(t(Msg::Save))
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.save_table_comment(window, cx);
                                                 })),
@@ -1600,20 +1647,20 @@ impl AceApp {
                                             .text_xs()
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(p.text_secondary)
-                                            .child("Table Create Syntax"),
+                                            .child(t(Msg::TableCreateSyntax)),
                                     )
                                     .child(
                                         Button::new("info-copy-ddl")
                                             .ghost()
                                             .xsmall()
                                             .icon(Icon::new(Lucide::Copy).size(px(12.)))
-                                            .label("Copy Syntax")
+                                            .label(t(Msg::CopySyntax))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                                     create_sql_copy.clone(),
                                                 ));
                                                 this.set_session_status(
-                                                    "Copied CREATE syntax to clipboard",
+                                                    t_str(Msg::CopiedCreateSyntax),
                                                     cx,
                                                 );
                                             })),
@@ -1642,7 +1689,7 @@ impl AceApp {
             "table-info-refresh",
             struct_loading,
             false,
-            "Refreshing table info…",
+            t(Msg::RefreshingTableInfo),
             p,
             content,
         )
@@ -1684,18 +1731,22 @@ impl AceApp {
                             .xsmall()
                             .loading(query_loading)
                             .icon(Icon::new(Lucide::Play).size(px(11.)))
-                            .label("Run Current")
+                            .label(t(Msg::RunCurrent))
                             .tooltip(if cfg!(target_os = "macos") {
-                                format!(
-                                    "Run selected SQL or statement at cursor ({} / {})",
-                                    mod_shortcut("Enter"),
-                                    mod_shortcut("R"),
+                                tf(
+                                    Msg::RunSelectedSqlAtCursor,
+                                    &[
+                                        ("primary", &mod_shortcut("Enter")),
+                                        ("secondary", &mod_shortcut("R")),
+                                    ],
                                 )
                             } else {
-                                format!(
-                                    "Run selected SQL or statement at cursor ({} / {} / F5)",
-                                    mod_shortcut("Enter"),
-                                    mod_shortcut("R"),
+                                tf(
+                                    Msg::RunSelectedSqlAtCursorF5,
+                                    &[
+                                        ("primary", &mod_shortcut("Enter")),
+                                        ("secondary", &mod_shortcut("R")),
+                                    ],
                                 )
                             })
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1708,11 +1759,13 @@ impl AceApp {
                             .xsmall()
                             .disabled(query_loading)
                             .icon(Icon::new(Lucide::CirclePlay).size(px(12.)))
-                            .label("Run All")
-                            .tooltip(format!(
-                                "Run all queries in editor ({} / {})",
-                                mod_shortcut("Shift+R"),
-                                mod_shortcut("Shift+Enter"),
+                            .label(t(Msg::RunAll))
+                            .tooltip(tf(
+                                Msg::RunAllQueriesInEditor,
+                                &[
+                                    ("primary", &mod_shortcut("Shift+R")),
+                                    ("secondary", &mod_shortcut("Shift+Enter")),
+                                ],
                             ))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.run_custom_query(false, window, cx);
@@ -1724,7 +1777,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Sparkles).size(px(12.)))
-                            .label("Format")
+                            .label(t(Msg::Format))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.format_query_editor(window, cx);
                             })),
@@ -1743,8 +1796,8 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Bookmark).size(px(12.)))
-                            .label("Save")
-                            .tooltip("Save query to Query Favorites")
+                            .label(t(Msg::Save))
+                            .tooltip(t(Msg::SaveQueryToFavorites))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_save_query_favorite_modal(window, cx);
                             })),
@@ -1754,7 +1807,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Trash).size(px(12.)))
-                            .tooltip("Clear Editor")
+                            .tooltip(t(Msg::ClearEditor))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.clear_query_editor(window, cx);
                             })),
@@ -1779,7 +1832,7 @@ impl AceApp {
                             .xsmall()
                             .toggled(drawer_open)
                             .icon(Icon::new(Lucide::Clock).size(px(12.)))
-                            .label("History")
+                            .label(t(Msg::History))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(s) = this.active_tab_mut().session.as_mut() {
                                     s.query_drawer_open = !s.query_drawer_open;
@@ -1834,7 +1887,10 @@ impl AceApp {
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.select_query_result_set(i, window, cx);
                                 }))
-                                .child(format!("Result {} ({rows_n})", i + 1))
+                                .child(tf(
+                                    Msg::ResultN,
+                                    &[("n", &(i + 1).to_string()), ("rows", &rows_n.to_string())],
+                                ))
                         })),
                 )
             })
@@ -1868,18 +1924,22 @@ impl AceApp {
                     )
                     .into_any_element()
             } else {
-                div().flex_1().min_h_0().w_full().child(loading_pane(
-                    "query-result-loading",
-                    query_loading,
-                    result_count == 0,
-                    "Running query…",
-                    p,
-                    DataTable::new(&session.query_result_table)
-                        .stripe(true)
-                        .bordered(false)
-                        .small(),
-                ))
-                .into_any_element()
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(loading_pane(
+                        "query-result-loading",
+                        query_loading,
+                        result_count == 0,
+                        "Running query…",
+                        p,
+                        DataTable::new(&session.query_result_table)
+                            .stripe(true)
+                            .bordered(false)
+                            .small(),
+                    ))
+                    .into_any_element()
             });
 
         let main_query_split = v_resizable("query-editor-split")
@@ -1914,7 +1974,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .toggled(drawer_tab == QueryDrawerTab::History)
-                            .label("History")
+                            .label(t(Msg::History))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(s) = this.active_tab_mut().session.as_mut() {
                                     s.query_drawer = QueryDrawerTab::History;
@@ -1927,7 +1987,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .toggled(drawer_tab == QueryDrawerTab::Favorites)
-                            .label("Favorites")
+                            .label(t(Msg::Favorites))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(s) = this.active_tab_mut().session.as_mut() {
                                     s.query_drawer = QueryDrawerTab::Favorites;
@@ -1936,18 +1996,21 @@ impl AceApp {
                             })),
                     )
                     .child(div().flex_1())
-                    .when(drawer_tab == QueryDrawerTab::History && !self.query_history.is_empty(), |el| {
-                        el.child(
-                            Button::new("qdr-clear-hist")
-                                .ghost()
-                                .xsmall()
-                                .icon(Icon::new(Lucide::Trash).size(px(11.)))
-                                .tooltip("Clear Query History")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.clear_query_history(cx);
-                                })),
-                        )
-                    }),
+                    .when(
+                        drawer_tab == QueryDrawerTab::History && !self.query_history.is_empty(),
+                        |el| {
+                            el.child(
+                                Button::new("qdr-clear-hist")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(Lucide::Trash).size(px(11.)))
+                                    .tooltip(t(Msg::ClearQueryHistory))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.clear_query_history(cx);
+                                    })),
+                            )
+                        },
+                    ),
             )
             .child(
                 div()
@@ -1955,164 +2018,168 @@ impl AceApp {
                     .min_h_0()
                     .w_full()
                     .overflow_y_scrollbar()
-                    .child(v_flex().w_full().p(px(6.)).gap(px(4.)).children(
-                        match drawer_tab {
-                            QueryDrawerTab::History => self
-                                .query_history
-                                .iter()
-                                .take(50)
-                                .map(|entry| {
-                                    let sql = entry.sql.clone();
-                                    let preview = one_line_trim(&sql, 80);
-                                    let ok = entry.success;
-                                    let ms = entry.duration_ms;
-                                    let entry_id = entry.id;
-                                    v_flex()
-                                        .id(SharedString::from(format!("qhist-{}", entry.id)))
-                                        .w_full()
-                                        .p(px(7.))
-                                        .gap(px(2.))
-                                        .rounded(px(5.))
-                                        .bg(p.card_bg)
-                                        .border_1()
-                                        .border_color(p.hairline)
-                                        .cursor_pointer()
-                                        .hover(|h| h.border_color(p.accent))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.load_sql_into_editor(sql.clone(), window, cx);
-                                        }))
-                                        .child(
-                                            h_flex()
-                                                .w_full()
-                                                .gap(px(5.))
-                                                .items_center()
-                                                .child(
-                                                    Icon::new(if ok {
-                                                        Lucide::CircleCheck
-                                                    } else {
-                                                        Lucide::CircleX
-                                                    })
-                                                    .size(px(11.))
-                                                    .text_color(if ok {
-                                                        p.success
-                                                    } else {
-                                                        p.danger
-                                                    }),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .text_size(px(10.))
-                                                        .text_color(p.text_muted)
-                                                        .child(format!("{ms} ms")),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .id(SharedString::from(format!(
-                                                            "qhist-del-{entry_id}"
-                                                        )))
-                                                        .p(px(2.))
-                                                        .rounded(px(3.))
-                                                        .hover(|h| h.bg(p.hover_bg))
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                cx.stop_propagation();
-                                                                this.delete_query_history_entry(
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .p(px(6.))
+                            .gap(px(4.))
+                            .children(match drawer_tab {
+                                QueryDrawerTab::History => self
+                                    .query_history
+                                    .iter()
+                                    .take(50)
+                                    .map(|entry| {
+                                        let sql = entry.sql.clone();
+                                        let preview = one_line_trim(&sql, 80);
+                                        let ok = entry.success;
+                                        let ms = entry.duration_ms;
+                                        let entry_id = entry.id;
+                                        v_flex()
+                                            .id(SharedString::from(format!("qhist-{}", entry.id)))
+                                            .w_full()
+                                            .p(px(7.))
+                                            .gap(px(2.))
+                                            .rounded(px(5.))
+                                            .bg(p.card_bg)
+                                            .border_1()
+                                            .border_color(p.hairline)
+                                            .cursor_pointer()
+                                            .hover(|h| h.border_color(p.accent))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.load_sql_into_editor(sql.clone(), window, cx);
+                                            }))
+                                            .child(
+                                                h_flex()
+                                                    .w_full()
+                                                    .gap(px(5.))
+                                                    .items_center()
+                                                    .child(
+                                                        Icon::new(if ok {
+                                                            Lucide::CircleCheck
+                                                        } else {
+                                                            Lucide::CircleX
+                                                        })
+                                                        .size(px(11.))
+                                                        .text_color(if ok {
+                                                            p.success
+                                                        } else {
+                                                            p.danger
+                                                        }),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .text_size(px(10.))
+                                                            .text_color(p.text_muted)
+                                                            .child(format!("{ms} ms")),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id(SharedString::from(format!(
+                                                                "qhist-del-{entry_id}"
+                                                            )))
+                                                            .p(px(2.))
+                                                            .rounded(px(3.))
+                                                            .hover(|h| h.bg(p.hover_bg))
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    cx.stop_propagation();
+                                                                    this.delete_query_history_entry(
                                                                     entry_id, cx,
                                                                 );
-                                                            },
-                                                        ))
-                                                        .child(
-                                                            Icon::new(Lucide::Trash)
-                                                                .size(px(10.))
-                                                                .text_color(p.text_muted),
-                                                        ),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(11.))
-                                                .font_family("Menlo")
-                                                .text_color(p.text)
-                                                .overflow_hidden()
-                                                .text_ellipsis()
-                                                .whitespace_nowrap()
-                                                .child(preview),
-                                        )
-                                        .into_any_element()
-                                })
-                                .collect::<Vec<_>>(),
-                            QueryDrawerTab::Favorites => self
-                                .query_favorites
-                                .iter()
-                                .map(|fav| {
-                                    let sql = fav.sql.clone();
-                                    let fav_id = fav.id;
-                                    let preview = one_line_trim(&sql, 70);
-                                    v_flex()
-                                        .id(SharedString::from(format!("qfav-{}", fav.id)))
-                                        .w_full()
-                                        .p(px(7.))
-                                        .gap(px(2.))
-                                        .rounded(px(5.))
-                                        .bg(p.card_bg)
-                                        .border_1()
-                                        .border_color(p.hairline)
-                                        .cursor_pointer()
-                                        .hover(|h| h.border_color(p.accent))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.load_sql_into_editor(sql.clone(), window, cx);
-                                        }))
-                                        .child(
-                                            h_flex()
-                                                .w_full()
-                                                .items_center()
-                                                .justify_between()
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(p.text)
-                                                        .child(fav.name.clone()),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .id(SharedString::from(format!(
-                                                            "qfav-del-{fav_id}"
-                                                        )))
-                                                        .p(px(2.))
-                                                        .rounded(px(3.))
-                                                        .hover(|h| h.bg(p.hover_bg))
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                cx.stop_propagation();
-                                                                this.delete_query_favorite(
-                                                                    fav_id, cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                        .child(
-                                                            Icon::new(Lucide::Trash)
-                                                                .size(px(11.))
-                                                                .text_color(p.text_muted),
-                                                        ),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(11.))
-                                                .font_family("Menlo")
-                                                .text_color(p.text_muted)
-                                                .overflow_hidden()
-                                                .text_ellipsis()
-                                                .whitespace_nowrap()
-                                                .child(preview),
-                                        )
-                                        .into_any_element()
-                                })
-                                .collect::<Vec<_>>(),
-                        },
-                    )),
+                                                                },
+                                                            ))
+                                                            .child(
+                                                                Icon::new(Lucide::Trash)
+                                                                    .size(px(10.))
+                                                                    .text_color(p.text_muted),
+                                                            ),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.))
+                                                    .font_family("Menlo")
+                                                    .text_color(p.text)
+                                                    .overflow_hidden()
+                                                    .text_ellipsis()
+                                                    .whitespace_nowrap()
+                                                    .child(preview),
+                                            )
+                                            .into_any_element()
+                                    })
+                                    .collect::<Vec<_>>(),
+                                QueryDrawerTab::Favorites => self
+                                    .query_favorites
+                                    .iter()
+                                    .map(|fav| {
+                                        let sql = fav.sql.clone();
+                                        let fav_id = fav.id;
+                                        let preview = one_line_trim(&sql, 70);
+                                        v_flex()
+                                            .id(SharedString::from(format!("qfav-{}", fav.id)))
+                                            .w_full()
+                                            .p(px(7.))
+                                            .gap(px(2.))
+                                            .rounded(px(5.))
+                                            .bg(p.card_bg)
+                                            .border_1()
+                                            .border_color(p.hairline)
+                                            .cursor_pointer()
+                                            .hover(|h| h.border_color(p.accent))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.load_sql_into_editor(sql.clone(), window, cx);
+                                            }))
+                                            .child(
+                                                h_flex()
+                                                    .w_full()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(p.text)
+                                                            .child(fav.name.clone()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id(SharedString::from(format!(
+                                                                "qfav-del-{fav_id}"
+                                                            )))
+                                                            .p(px(2.))
+                                                            .rounded(px(3.))
+                                                            .hover(|h| h.bg(p.hover_bg))
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    cx.stop_propagation();
+                                                                    this.delete_query_favorite(
+                                                                        fav_id, cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child(
+                                                                Icon::new(Lucide::Trash)
+                                                                    .size(px(11.))
+                                                                    .text_color(p.text_muted),
+                                                            ),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.))
+                                                    .font_family("Menlo")
+                                                    .text_color(p.text_muted)
+                                                    .overflow_hidden()
+                                                    .text_ellipsis()
+                                                    .whitespace_nowrap()
+                                                    .child(preview),
+                                            )
+                                            .into_any_element()
+                                    })
+                                    .collect::<Vec<_>>(),
+                            }),
+                    ),
             );
 
         div()
@@ -2182,7 +2249,10 @@ impl AceApp {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.text_secondary)
-                            .child(format!("SQL Console ({})", filtered.len())),
+                            .child(tf(
+                                Msg::SqlConsoleCount,
+                                &[("count", &filtered.len().to_string())],
+                            )),
                     )
                     .child(
                         div()
@@ -2195,7 +2265,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Copy).size(px(12.)))
-                            .label("Copy")
+                            .label(t(Msg::Copy))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(s) = this.active_tab().session.as_ref() {
                                     cx.write_to_clipboard(ClipboardItem::new_string(
@@ -2209,7 +2279,7 @@ impl AceApp {
                             .ghost()
                             .xsmall()
                             .icon(Icon::new(Lucide::Trash).size(px(12.)))
-                            .label("Clear")
+                            .label(t(Msg::Clear))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(s) = this.active_tab().session.as_ref() {
                                     s.console.clear();
@@ -2233,71 +2303,64 @@ impl AceApp {
                     .min_h_0()
                     .w_full()
                     .overflow_y_scrollbar()
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .p(px(8.))
-                            .gap(px(4.))
-                            .children(filtered.into_iter().map(|entry| {
-                                let ts = entry.timestamp.format("%H:%M:%S").to_string();
-                                let has_err = entry.error.is_some();
-                                let sql_click = entry.sql.clone();
-                                v_flex()
-                                    .id(SharedString::from(format!("con-row-{}", entry.id)))
-                                    .w_full()
-                                    .px(px(8.))
-                                    .py(px(5.))
-                                    .gap(px(2.))
-                                    .rounded(px(4.))
-                                    .when(has_err, |el| el.bg(p.danger_subtle))
-                                    .hover(|h| h.bg(p.hover_bg))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.load_sql_into_editor(sql_click.clone(), window, cx);
-                                        this.set_main_tab(MainViewTab::CustomQuery, cx);
-                                    }))
-                                    .child(
-                                        h_flex()
-                                            .gap(px(8.))
-                                            .items_center()
-                                            .child(
-                                                div()
-                                                    .text_size(px(10.))
-                                                    .text_color(p.text_disabled)
-                                                    .child(ts),
-                                            )
-                                            .when(!entry.database.is_empty(), |el| {
-                                                el.child(
-                                                    div()
-                                                        .text_size(px(10.))
-                                                        .text_color(p.accent)
-                                                        .child(entry.database),
-                                                )
-                                            })
-                                            .child(
-                                                div()
-                                                    .text_size(px(10.))
-                                                    .text_color(p.text_muted)
-                                                    .child(format!("{} ms", entry.duration_ms)),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.))
-                                            .font_family("Menlo")
-                                            .text_color(p.text)
-                                            .child(entry.sql),
-                                    )
-                                    .when_some(entry.error, |el, err| {
-                                        el.child(
+                    .child(v_flex().w_full().p(px(8.)).gap(px(4.)).children(
+                        filtered.into_iter().map(|entry| {
+                            let ts = entry.timestamp.format("%H:%M:%S").to_string();
+                            let has_err = entry.error.is_some();
+                            let sql_click = entry.sql.clone();
+                            v_flex()
+                                .id(SharedString::from(format!("con-row-{}", entry.id)))
+                                .w_full()
+                                .px(px(8.))
+                                .py(px(5.))
+                                .gap(px(2.))
+                                .rounded(px(4.))
+                                .when(has_err, |el| el.bg(p.danger_subtle))
+                                .hover(|h| h.bg(p.hover_bg))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.load_sql_into_editor(sql_click.clone(), window, cx);
+                                    this.set_main_tab(MainViewTab::CustomQuery, cx);
+                                }))
+                                .child(
+                                    h_flex()
+                                        .gap(px(8.))
+                                        .items_center()
+                                        .child(
                                             div()
-                                                .text_size(px(11.))
-                                                .text_color(p.danger)
-                                                .child(err),
+                                                .text_size(px(10.))
+                                                .text_color(p.text_disabled)
+                                                .child(ts),
                                         )
-                                    })
-                            })),
-                    ),
+                                        .when(!entry.database.is_empty(), |el| {
+                                            el.child(
+                                                div()
+                                                    .text_size(px(10.))
+                                                    .text_color(p.accent)
+                                                    .child(entry.database),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(p.text_muted)
+                                                .child(format!("{} ms", entry.duration_ms)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .font_family("Menlo")
+                                        .text_color(p.text)
+                                        .child(entry.sql),
+                                )
+                                .when_some(entry.error, |el, err| {
+                                    el.child(
+                                        div().text_size(px(11.)).text_color(p.danger).child(err),
+                                    )
+                                })
+                        }),
+                    )),
             )
             .into_any_element()
     }
@@ -2314,7 +2377,8 @@ fn tab_icon(tab: MainViewTab) -> Lucide {
     }
 }
 
-fn section_header(title: &'static str, count: Option<String>, p: Palette) -> AnyElement {
+fn section_header(title: impl Into<SharedString>, count: Option<String>, p: Palette) -> AnyElement {
+    let title: SharedString = title.into();
     h_flex()
         .h(px(28.))
         .w_full()
@@ -2346,7 +2410,8 @@ fn section_header(title: &'static str, count: Option<String>, p: Palette) -> Any
         .into_any_element()
 }
 
-fn empty_view(msg: &'static str, p: Palette) -> AnyElement {
+fn empty_view(msg: impl Into<SharedString>, p: Palette) -> AnyElement {
+    let msg: SharedString = msg.into();
     v_flex()
         .size_full()
         .items_center()
@@ -2362,7 +2427,8 @@ fn empty_view(msg: &'static str, p: Palette) -> AnyElement {
         .into_any_element()
 }
 
-fn info_kv(k: &'static str, v: &str, p: Palette) -> AnyElement {
+fn info_kv(k: impl Into<SharedString>, v: &str, p: Palette) -> AnyElement {
+    let k: SharedString = k.into();
     h_flex()
         .w_full()
         .gap(px(8.))
@@ -2395,10 +2461,7 @@ fn format_compact_count(n: u64) -> String {
 }
 
 fn one_line_trim(s: &str, max: usize) -> String {
-    let flat: String = s
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let flat: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() > max {
         format!("{}…", flat.chars().take(max).collect::<String>())
     } else {

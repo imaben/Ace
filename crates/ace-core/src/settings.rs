@@ -33,7 +33,9 @@ pub struct GeneralSettings {
 impl Default for GeneralSettings {
     fn default() -> Self {
         Self {
-            language: "en".into(),
+            // "system" follows the OS locale (zh* → Simplified Chinese, else English)
+            // until the user picks a language in the app.
+            language: "system".into(),
             check_for_updates: true,
             confirm_delete: true,
         }

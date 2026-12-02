@@ -23,6 +23,18 @@ impl PrefPane {
         }
     }
 
+    pub fn localized_label(self) -> gpui_kit::SharedString {
+        use crate::i18n::{t, Msg};
+        t(match self {
+            Self::General => Msg::PrefGeneral,
+            Self::Tables => Msg::PrefTables,
+            Self::Editor => Msg::PrefEditor,
+            Self::Network => Msg::PrefNetwork,
+            Self::Notifications => Msg::PrefNotifications,
+            Self::Mcp => Msg::PrefMcpServer,
+        })
+    }
+
     pub fn all() -> &'static [PrefPane] {
         &[
             Self::General,

@@ -21,7 +21,7 @@ impl Default for QueryTabState {
     fn default() -> Self {
         Self {
             id: Uuid::new_v4(),
-            title: "Query 1".into(),
+            title: crate::i18n::tf(crate::i18n::Msg::QueryN, &[("n", "1")]),
             sql: String::new(),
             cursor: 0,
             results: Vec::new(),
@@ -62,7 +62,7 @@ impl QueryWorkspaceState {
     pub fn new_tab(&mut self) {
         let n = self.tabs.len() + 1;
         self.tabs.push(QueryTabState {
-            title: format!("Query {n}"),
+            title: crate::i18n::tf(crate::i18n::Msg::QueryN, &[("n", &n.to_string())]),
             ..Default::default()
         });
         self.active_tab = self.tabs.len() - 1;

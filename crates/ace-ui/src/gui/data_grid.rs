@@ -79,6 +79,10 @@ impl AceGridDelegate {
         self
     }
 
+    pub fn set_empty_label(&mut self, empty_label: impl Into<SharedString>) {
+        self.empty_label = empty_label.into();
+    }
+
     pub fn set_loading(&mut self, loading: bool) {
         self.loading = loading;
     }

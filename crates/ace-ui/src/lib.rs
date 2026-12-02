@@ -2,6 +2,7 @@
 
 pub mod app_state;
 pub mod gui;
+pub mod i18n;
 pub mod theme;
 pub mod views;
 

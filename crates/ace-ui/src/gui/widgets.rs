@@ -7,7 +7,7 @@ use super::design::components::empty_state;
 use gpui_kit::AnyElement;
 
 pub fn empty_grid() -> AnyElement {
-    empty_state("No data")
+    empty_state(crate::i18n::t_str(crate::i18n::Msg::NoData))
 }
 
 pub fn render_grid_body(columns: &[String], rows: &[Vec<String>]) -> AnyElement {

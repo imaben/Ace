@@ -4,6 +4,7 @@ use crate::gui::loading::{loading_inline, loading_pane};
 use crate::gui::root::AceApp;
 use crate::gui::state::{ModalState, ServerToolsTab};
 use crate::gui::theme::Palette;
+use crate::i18n::{t, tf, Msg};
 use ace_io::ExportFormat;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -44,7 +45,7 @@ impl AceApp {
                         Button::new("mdl-cancel")
                             .outline()
                             .small()
-                            .label("Cancel")
+                            .label(t(Msg::Cancel))
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
                     .child(
@@ -60,7 +61,7 @@ impl AceApp {
             ),
 
             ModalState::ConfirmQueryUpdate { sql, .. } => modal_shell(
-                "Confirm Update".into(),
+                t(Msg::ConfirmUpdate),
                 px(560.),
                 p,
                 cx,
@@ -70,7 +71,7 @@ impl AceApp {
                         div()
                             .text_xs()
                             .text_color(p.text_secondary)
-                            .child("Update this cell with the following SQL?"),
+                            .child(t(Msg::UpdateCellWithSql)),
                     )
                     .child(
                         div()
@@ -94,14 +95,14 @@ impl AceApp {
                         Button::new("qupd-cancel")
                             .outline()
                             .small()
-                            .label("Cancel")
+                            .label(t(Msg::Cancel))
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
                     .child(
                         Button::new("qupd-confirm")
                             .primary()
                             .small()
-                            .label("Update")
+                            .label(t(Msg::Update))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.execute_confirm_modal(window, cx);
                             })),
@@ -126,7 +127,7 @@ impl AceApp {
                         Button::new("notice-ok")
                             .primary()
                             .small()
-                            .label("OK")
+                            .label(t(Msg::Ok))
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
                     .into_any_element(),
@@ -141,7 +142,7 @@ impl AceApp {
                 let null_on = *is_null;
                 let ta = textarea.clone();
                 modal_shell(
-                    format!("Edit Field — {column_name}"),
+                    tf(Msg::EditFieldTitle, &[("column", column_name)]),
                     px(620.),
                     p,
                     cx,
@@ -154,7 +155,7 @@ impl AceApp {
                                 .child(
                                     Checkbox::new("fe-null")
                                         .small()
-                                        .label("SQL NULL")
+                                        .label(t(Msg::SqlNull))
                                         .checked(null_on)
                                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                             if let Some(ModalState::FieldEditor {
@@ -172,7 +173,7 @@ impl AceApp {
                                         .ghost()
                                         .xsmall()
                                         .icon(Icon::new(Lucide::Braces).size(px(12.)))
-                                        .label("Pretty JSON")
+                                        .label(t(Msg::PrettyJson))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.pretty_format_field_editor_json(window, cx);
                                         })),
@@ -182,7 +183,7 @@ impl AceApp {
                                         .ghost()
                                         .xsmall()
                                         .icon(Icon::new(Lucide::Copy).size(px(12.)))
-                                        .label("Copy")
+                                        .label(t(Msg::Copy))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             if let Some(ModalState::FieldEditor {
                                                 textarea, ..
@@ -197,12 +198,10 @@ impl AceApp {
                                 ),
                         )
                         .child(
-                            div().h(px(280.)).w_full().child(
-                                Textarea::new(&ta)
-                                    .h(px(280.))
-                                    .disabled(null_on)
-                                    .small(),
-                            ),
+                            div()
+                                .h(px(280.))
+                                .w_full()
+                                .child(Textarea::new(&ta).h(px(280.)).disabled(null_on).small()),
                         )
                         .into_any_element(),
                     h_flex()
@@ -213,14 +212,14 @@ impl AceApp {
                             Button::new("fe-cancel")
                                 .outline()
                                 .small()
-                                .label("Cancel")
+                                .label(t(Msg::Cancel))
                                 .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                         )
                         .child(
                             Button::new("fe-save")
                                 .primary()
                                 .small()
-                                .label("Save")
+                                .label(t(Msg::Save))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.commit_field_editor(window, cx);
                                 })),
@@ -284,7 +283,7 @@ impl AceApp {
                     .collect();
 
                 modal_shell(
-                    format!("Insert Row — {table}"),
+                    tf(Msg::InsertRowTitle, &[("table", table)]),
                     px(520.),
                     p,
                     cx,
@@ -302,14 +301,14 @@ impl AceApp {
                             Button::new("ins-cancel")
                                 .outline()
                                 .small()
-                                .label("Cancel")
+                                .label(t(Msg::Cancel))
                                 .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                         )
                         .child(
                             Button::new("ins-submit")
                                 .primary()
                                 .small()
-                                .label("Insert Row")
+                                .label(t(Msg::InsertRow))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.commit_insert_row(window, cx);
                                 })),
@@ -323,15 +322,19 @@ impl AceApp {
                 charset,
                 collation,
             } => modal_shell(
-                "Add Database".into(),
+                t(Msg::AddDatabase),
                 px(420.),
                 p,
                 cx,
                 v_flex()
                     .gap(px(8.))
-                    .child(modal_row("Name", Input::new(name).small(), p))
-                    .child(modal_row("Encoding", Input::new(charset).small(), p))
-                    .child(modal_row("Collation", Input::new(collation).small(), p))
+                    .child(modal_row(t(Msg::Name), Input::new(name).small(), p))
+                    .child(modal_row(t(Msg::Encoding), Input::new(charset).small(), p))
+                    .child(modal_row(
+                        t(Msg::Collation),
+                        Input::new(collation).small(),
+                        p,
+                    ))
                     .into_any_element(),
                 h_flex()
                     .w_full()
@@ -341,14 +344,14 @@ impl AceApp {
                         Button::new("adb-cancel")
                             .outline()
                             .small()
-                            .label("Cancel")
+                            .label(t(Msg::Cancel))
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
                     .child(
                         Button::new("adb-ok")
                             .primary()
                             .small()
-                            .label("Create Database")
+                            .label(t(Msg::CreateDatabase))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.commit_add_database(window, cx);
                             })),
@@ -361,21 +364,21 @@ impl AceApp {
                 engine,
                 charset,
             } => modal_shell(
-                "Add Table".into(),
+                t(Msg::AddTable),
                 px(420.),
                 p,
                 cx,
                 v_flex()
                     .gap(px(8.))
-                    .child(modal_row("Table Name", Input::new(name).small(), p))
-                    .child(modal_row("Engine", Input::new(engine).small(), p))
-                    .child(modal_row("Encoding", Input::new(charset).small(), p))
+                    .child(modal_row(t(Msg::TableName), Input::new(name).small(), p))
+                    .child(modal_row(t(Msg::Engine), Input::new(engine).small(), p))
+                    .child(modal_row(t(Msg::Encoding), Input::new(charset).small(), p))
                     .child(
                         div()
                             .pl(px(108.))
                             .text_size(px(11.))
                             .text_color(p.text_muted)
-                            .child("Creates table with an auto-increment primary key `id`."),
+                            .child(t(Msg::CreatesTableWithAutoincrementId)),
                     )
                     .into_any_element(),
                 h_flex()
@@ -386,14 +389,14 @@ impl AceApp {
                         Button::new("atbl-cancel")
                             .outline()
                             .small()
-                            .label("Cancel")
+                            .label(t(Msg::Cancel))
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
                     .child(
                         Button::new("atbl-ok")
                             .primary()
                             .small()
-                            .label("Create Table")
+                            .label(t(Msg::CreateTable))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.commit_add_table(window, cx);
                             })),
@@ -402,11 +405,11 @@ impl AceApp {
             ),
 
             ModalState::RenameTable { old_name, new_name } => modal_shell(
-                format!("Rename Table — {old_name}"),
+                tf(Msg::RenameTableTitle, &[("old", old_name)]),
                 px(400.),
                 p,
                 cx,
-                modal_row("New Name", Input::new(new_name).small(), p),
+                modal_row(t(Msg::NewName), Input::new(new_name).small(), p),
                 h_flex()
                     .w_full()
                     .justify_end()
@@ -415,14 +418,14 @@ impl AceApp {
                         Button::new("rnt-cancel")
                             .outline()
                             .small()
-                            .label("Cancel")
+                            .label(t(Msg::Cancel))
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
                     .child(
                         Button::new("rnt-ok")
                             .primary()
                             .small()
-                            .label("Rename")
+                            .label(t(Msg::Rename))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.commit_rename_table(window, cx);
                             })),
@@ -445,19 +448,23 @@ impl AceApp {
                 let ai_on = *auto_increment;
                 modal_shell(
                     if is_edit {
-                        format!("Edit Column — {table}")
+                        tf(Msg::EditColumnTitle, &[("table", table)])
                     } else {
-                        format!("Add Column — {table}")
+                        tf(Msg::AddColumnTitle, &[("table", table)])
                     },
                     px(460.),
                     p,
                     cx,
                     v_flex()
                         .gap(px(8.))
-                        .child(modal_row("Field Name", Input::new(name).small(), p))
-                        .child(modal_row("Type", Input::new(data_type).small(), p))
-                        .child(modal_row("Default", Input::new(default_val).small(), p))
-                        .child(modal_row("Comment", Input::new(comment).small(), p))
+                        .child(modal_row(t(Msg::FieldName), Input::new(name).small(), p))
+                        .child(modal_row(t(Msg::Type), Input::new(data_type).small(), p))
+                        .child(modal_row(
+                            t(Msg::Default),
+                            Input::new(default_val).small(),
+                            p,
+                        ))
+                        .child(modal_row(t(Msg::Comment), Input::new(comment).small(), p))
                         .child(
                             h_flex()
                                 .pl(px(108.))
@@ -465,7 +472,7 @@ impl AceApp {
                                 .child(
                                     Checkbox::new("ecol-null")
                                         .small()
-                                        .label("Allow NULL")
+                                        .label(t(Msg::AllowNullLabel))
                                         .checked(null_on)
                                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                             if let Some(ModalState::EditColumn {
@@ -480,7 +487,7 @@ impl AceApp {
                                 .child(
                                     Checkbox::new("ecol-ai")
                                         .small()
-                                        .label("Auto Increment")
+                                        .label(t(Msg::AutoIncrement))
                                         .checked(ai_on)
                                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                             if let Some(ModalState::EditColumn {
@@ -503,14 +510,18 @@ impl AceApp {
                             Button::new("ecol-cancel")
                                 .outline()
                                 .small()
-                                .label("Cancel")
+                                .label(t(Msg::Cancel))
                                 .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                         )
                         .child(
                             Button::new("ecol-ok")
                                 .primary()
                                 .small()
-                                .label(if is_edit { "Save Column" } else { "Add Column" })
+                                .label(if is_edit {
+                                    t(Msg::SaveColumn)
+                                } else {
+                                    t(Msg::AddColumn)
+                                })
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.commit_edit_column(window, cx);
                                 })),
@@ -527,19 +538,19 @@ impl AceApp {
             } => {
                 let uniq = *unique;
                 modal_shell(
-                    format!("Add Index — {table}"),
+                    tf(Msg::AddIndexTitle, &[("table", table)]),
                     px(430.),
                     p,
                     cx,
                     v_flex()
                         .gap(px(8.))
-                        .child(modal_row("Index Name", Input::new(name).small(), p))
-                        .child(modal_row("Columns", Input::new(columns).small(), p))
+                        .child(modal_row(t(Msg::IndexName), Input::new(name).small(), p))
+                        .child(modal_row(t(Msg::Columns), Input::new(columns).small(), p))
                         .child(
                             div().pl(px(108.)).child(
                                 Checkbox::new("aidx-uniq")
                                     .small()
-                                    .label("Unique Index")
+                                    .label(t(Msg::UniqueIndex))
                                     .checked(uniq)
                                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                         if let Some(ModalState::AddIndex { unique, .. }) =
@@ -560,14 +571,14 @@ impl AceApp {
                             Button::new("aidx-cancel")
                                 .outline()
                                 .small()
-                                .label("Cancel")
+                                .label(t(Msg::Cancel))
                                 .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                         )
                         .child(
                             Button::new("aidx-ok")
                                 .primary()
                                 .small()
-                                .label("Add Index")
+                                .label(t(Msg::AddIndex))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.commit_add_index(window, cx);
                                 })),
@@ -585,18 +596,34 @@ impl AceApp {
                 on_update,
                 on_delete,
             } => modal_shell(
-                format!("Add Foreign Key — {table}"),
+                tf(Msg::AddForeignKeyTitle, &[("table", table)]),
                 px(460.),
                 p,
                 cx,
                 v_flex()
                     .gap(px(8.))
-                    .child(modal_row("Constraint", Input::new(name).small(), p))
-                    .child(modal_row("Column(s)", Input::new(column).small(), p))
-                    .child(modal_row("Ref Table", Input::new(ref_table).small(), p))
-                    .child(modal_row("Ref Column(s)", Input::new(ref_column).small(), p))
-                    .child(modal_row("On Update", Input::new(on_update).small(), p))
-                    .child(modal_row("On Delete", Input::new(on_delete).small(), p))
+                    .child(modal_row(t(Msg::Constraint), Input::new(name).small(), p))
+                    .child(modal_row(t(Msg::Columns), Input::new(column).small(), p))
+                    .child(modal_row(
+                        t(Msg::RefTable),
+                        Input::new(ref_table).small(),
+                        p,
+                    ))
+                    .child(modal_row(
+                        t(Msg::RefColumns),
+                        Input::new(ref_column).small(),
+                        p,
+                    ))
+                    .child(modal_row(
+                        t(Msg::OnUpdate),
+                        Input::new(on_update).small(),
+                        p,
+                    ))
+                    .child(modal_row(
+                        t(Msg::OnDelete),
+                        Input::new(on_delete).small(),
+                        p,
+                    ))
                     .into_any_element(),
                 h_flex()
                     .w_full()
@@ -606,14 +633,14 @@ impl AceApp {
                         Button::new("afk-cancel")
                             .outline()
                             .small()
-                            .label("Cancel")
+                            .label(t(Msg::Cancel))
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
                     .child(
                         Button::new("afk-ok")
                             .primary()
                             .small()
-                            .label("Add Relation")
+                            .label(t(Msg::AddRelation))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.commit_add_foreign_key(window, cx);
                             })),
@@ -632,15 +659,15 @@ impl AceApp {
                 let event_val = event.clone();
                 let body_ent = body.clone();
                 modal_shell(
-                    format!("Add Trigger — {table}"),
+                    tf(Msg::AddTriggerTitle, &[("table", table)]),
                     px(520.),
                     p,
                     cx,
                     v_flex()
                         .gap(px(8.))
-                        .child(modal_row("Name", Input::new(name).small(), p))
+                        .child(modal_row(t(Msg::Name), Input::new(name).small(), p))
                         .child(modal_row(
-                            "Timing",
+                            t(Msg::Timing),
                             h_flex()
                                 .gap(px(6.))
                                 .children(["BEFORE", "AFTER"].into_iter().map(|t| {
@@ -661,10 +688,9 @@ impl AceApp {
                             p,
                         ))
                         .child(modal_row(
-                            "Event",
-                            h_flex()
-                                .gap(px(6.))
-                                .children(["INSERT", "UPDATE", "DELETE"].into_iter().map(|e| {
+                            t(Msg::Event),
+                            h_flex().gap(px(6.)).children(
+                                ["INSERT", "UPDATE", "DELETE"].into_iter().map(|e| {
                                     Button::new(SharedString::from(format!("tr-e-{e}")))
                                         .outline()
                                         .xsmall()
@@ -678,7 +704,8 @@ impl AceApp {
                                             }
                                             cx.notify();
                                         }))
-                                })),
+                                }),
+                            ),
                             p,
                         ))
                         .child(
@@ -688,7 +715,7 @@ impl AceApp {
                                     div()
                                         .text_xs()
                                         .text_color(p.text_secondary)
-                                        .child("Statement Body"),
+                                        .child(t(Msg::StatementBody)),
                                 )
                                 .child(Textarea::new(&body_ent).h(px(140.)).small()),
                         )
@@ -701,14 +728,14 @@ impl AceApp {
                             Button::new("atrg-cancel")
                                 .outline()
                                 .small()
-                                .label("Cancel")
+                                .label(t(Msg::Cancel))
                                 .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                         )
                         .child(
                             Button::new("atrg-ok")
                                 .primary()
                                 .small()
-                                .label("Create Trigger")
+                                .label(t(Msg::CreateTrigger))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.commit_add_trigger(window, cx);
                                 })),
@@ -718,11 +745,11 @@ impl AceApp {
             }
 
             ModalState::SaveQueryFavorite { name, .. } => modal_shell(
-                "Save Query Favorite".into(),
+                t(Msg::SaveQueryFavorite),
                 px(400.),
                 p,
                 cx,
-                modal_row("Name", Input::new(name).small(), p),
+                modal_row(t(Msg::Name), Input::new(name).small(), p),
                 h_flex()
                     .w_full()
                     .justify_end()
@@ -731,14 +758,14 @@ impl AceApp {
                         Button::new("sqf-cancel")
                             .outline()
                             .small()
-                            .label("Cancel")
+                            .label(t(Msg::Cancel))
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
                     .child(
                         Button::new("sqf-ok")
                             .primary()
                             .small()
-                            .label("Save")
+                            .label(t(Msg::Save))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.commit_save_query_favorite(cx);
                             })),
@@ -747,11 +774,11 @@ impl AceApp {
             ),
 
             ModalState::NewGroup { name } => modal_shell(
-                "New Favorites Group".into(),
+                t(Msg::NewFavoritesGroup),
                 px(380.),
                 p,
                 cx,
-                modal_row("Group Name", Input::new(name).small(), p),
+                modal_row(t(Msg::GroupName), Input::new(name).small(), p),
                 h_flex()
                     .w_full()
                     .justify_end()
@@ -760,14 +787,14 @@ impl AceApp {
                         Button::new("ng-cancel")
                             .outline()
                             .small()
-                            .label("Cancel")
+                            .label(t(Msg::Cancel))
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
                     .child(
                         Button::new("ng-ok")
                             .primary()
                             .small()
-                            .label("Create Group")
+                            .label(t(Msg::CreateGroup))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.commit_new_group(cx);
                             })),
@@ -788,44 +815,45 @@ impl AceApp {
                 let gz = *gzip;
                 let row_count = result.rows.len();
                 modal_shell(
-                    format!("Export — {source_label} ({row_count} rows)"),
+                    tf(
+                        Msg::ExportTitle,
+                        &[("source", source_label), ("count", &row_count.to_string())],
+                    ),
                     px(490.),
                     p,
                     cx,
                     v_flex()
                         .gap(px(10.))
                         .child(modal_row(
-                            "Format",
-                            h_flex()
-                                .gap(px(4.))
-                                .children(
-                                    [
-                                        (ExportFormat::Sql, "SQL"),
-                                        (ExportFormat::Csv, "CSV"),
-                                        (ExportFormat::Json, "JSON"),
-                                        (ExportFormat::Xml, "XML"),
-                                        (ExportFormat::Html, "HTML"),
-                                    ]
-                                    .into_iter()
-                                    .map(|(f, lbl)| {
-                                        Button::new(SharedString::from(format!("exp-fmt-{lbl}")))
-                                            .outline()
-                                            .xsmall()
-                                            .toggled(fmt_val == f)
-                                            .label(lbl)
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.set_export_format(f, window, cx);
-                                            }))
-                                    }),
-                                ),
+                            t(Msg::Format),
+                            h_flex().gap(px(4.)).children(
+                                [
+                                    (ExportFormat::Sql, "SQL"),
+                                    (ExportFormat::Csv, "CSV"),
+                                    (ExportFormat::Json, "JSON"),
+                                    (ExportFormat::Xml, "XML"),
+                                    (ExportFormat::Html, "HTML"),
+                                ]
+                                .into_iter()
+                                .map(|(f, lbl)| {
+                                    Button::new(SharedString::from(format!("exp-fmt-{lbl}")))
+                                        .outline()
+                                        .xsmall()
+                                        .toggled(fmt_val == f)
+                                        .label(lbl)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.set_export_format(f, window, cx);
+                                        }))
+                                }),
+                            ),
                             p,
                         ))
-                        .child(modal_row("Output Path", Input::new(path).small(), p))
+                        .child(modal_row(t(Msg::OutputPath), Input::new(path).small(), p))
                         .child(
                             div().pl(px(108.)).child(
                                 Checkbox::new("exp-gz")
                                     .small()
-                                    .label("Compress with Gzip (.gz)")
+                                    .label(t(Msg::CompressWithGzip))
                                     .checked(gz)
                                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                         if let Some(ModalState::Export { gzip, .. }) =
@@ -855,14 +883,14 @@ impl AceApp {
                             Button::new("exp-close")
                                 .outline()
                                 .small()
-                                .label("Close")
+                                .label(t(Msg::Close))
                                 .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                         )
                         .child(
                             Button::new("exp-run")
                                 .primary()
                                 .small()
-                                .label("Export")
+                                .label(t(Msg::Export))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.commit_export(window, cx);
                                 })),
@@ -876,15 +904,19 @@ impl AceApp {
                 running,
                 status,
             } => modal_shell(
-                "Import SQL File".into(),
+                t(Msg::ImportSqlFile),
                 px(470.),
                 p,
                 cx,
                 v_flex()
                     .gap(px(8.))
-                    .child(modal_row("SQL File Path", Input::new(path).small(), p))
+                    .child(modal_row(t(Msg::SqlFilePath), Input::new(path).small(), p))
                     .when(*running, |el| {
-                        el.child(div().pl(px(108.)).child(loading_inline("Importing SQL file…", p)))
+                        el.child(
+                            div()
+                                .pl(px(108.))
+                                .child(loading_inline(t(Msg::ImportingSqlFile), p)),
+                        )
                     })
                     .when_some(status.clone(), |el, msg| {
                         el.child(
@@ -904,7 +936,7 @@ impl AceApp {
                         Button::new("imp-close")
                             .outline()
                             .small()
-                            .label("Close")
+                            .label(t(Msg::Close))
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
                     .child(
@@ -912,7 +944,7 @@ impl AceApp {
                             .primary()
                             .small()
                             .loading(*running)
-                            .label("Import")
+                            .label(t(Msg::Import))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.commit_import_sql(window, cx);
                             })),
@@ -921,13 +953,13 @@ impl AceApp {
             ),
 
             ModalState::FavoritesPlist { path, status } => modal_shell(
-                "Sequel Ace Favorites (.plist)".into(),
+                t(Msg::SequelAceFavoritesPlist),
                 px(480.),
                 p,
                 cx,
                 v_flex()
                     .gap(px(8.))
-                    .child(modal_row("Plist Path", Input::new(path).small(), p))
+                    .child(modal_row(t(Msg::PlistPath), Input::new(path).small(), p))
                     .when_some(status.clone(), |el, msg| {
                         el.child(
                             div()
@@ -946,14 +978,14 @@ impl AceApp {
                         Button::new("pl-close")
                             .outline()
                             .small()
-                            .label("Close")
+                            .label(t(Msg::Close))
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
                     .child(
                         Button::new("pl-export")
                             .outline()
                             .small()
-                            .label("Export .plist")
+                            .label(t(Msg::ExportPlist))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.commit_export_plist(cx);
                             })),
@@ -962,7 +994,7 @@ impl AceApp {
                         Button::new("pl-import")
                             .primary()
                             .small()
-                            .label("Import .plist")
+                            .label(t(Msg::ImportPlist))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.commit_import_plist(cx);
                             })),
@@ -1007,7 +1039,7 @@ impl AceApp {
                                     Button::new("st-kill-q")
                                         .danger()
                                         .xsmall()
-                                        .label("Kill Query")
+                                        .label(t(Msg::KillQuery))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.kill_selected_process(false, window, cx);
                                         })),
@@ -1016,7 +1048,7 @@ impl AceApp {
                                     Button::new("st-kill-c")
                                         .outline()
                                         .xsmall()
-                                        .label("Kill Connection")
+                                        .label(t(Msg::KillConnection))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.kill_selected_process(true, window, cx);
                                         })),
@@ -1028,7 +1060,7 @@ impl AceApp {
                                         .xsmall()
                                         .loading(is_loading)
                                         .icon(Icon::new(Lucide::RefreshCw).size(px(12.)))
-                                        .label("Refresh")
+                                        .label(t(Msg::Refresh))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.refresh_server_tools(window, cx);
                                         })),
@@ -1047,7 +1079,7 @@ impl AceApp {
                                     "st-proc-loading",
                                     is_loading,
                                     procs_empty,
-                                    "Loading processes…",
+                                    t(Msg::LoadingProcesses),
                                     p,
                                     DataTable::new(proc_table)
                                         .stripe(true)
@@ -1066,21 +1098,18 @@ impl AceApp {
                                 .items_center()
                                 .child(
                                     div().w(px(260.)).child(
-                                        Input::new(var_filter)
-                                            .small()
-                                            .cleanable(true)
-                                            .prefix(
-                                                Icon::new(Lucide::Search)
-                                                    .size(px(12.))
-                                                    .text_color(p.text_muted),
-                                            ),
+                                        Input::new(var_filter).small().cleanable(true).prefix(
+                                            Icon::new(Lucide::Search)
+                                                .size(px(12.))
+                                                .text_color(p.text_muted),
+                                        ),
                                     ),
                                 )
                                 .child(
                                     Button::new("st-var-apply")
                                         .outline()
                                         .xsmall()
-                                        .label("Filter")
+                                        .label(t(Msg::Filter))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.filter_server_variables(cx);
                                         })),
@@ -1092,7 +1121,7 @@ impl AceApp {
                                         .xsmall()
                                         .loading(is_loading)
                                         .icon(Icon::new(Lucide::RefreshCw).size(px(12.)))
-                                        .label("Refresh")
+                                        .label(t(Msg::Refresh))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.refresh_server_tools(window, cx);
                                         })),
@@ -1111,7 +1140,7 @@ impl AceApp {
                                     "st-var-loading",
                                     is_loading,
                                     vars_empty,
-                                    "Loading variables…",
+                                    t(Msg::LoadingVariables),
                                     p,
                                     DataTable::new(var_table)
                                         .stripe(true)
@@ -1137,7 +1166,7 @@ impl AceApp {
                                     "st-users-loading",
                                     is_loading,
                                     users_empty,
-                                    "Loading users…",
+                                    t(Msg::LoadingUsers),
                                     p,
                                     DataTable::new(user_table)
                                         .stripe(true)
@@ -1155,67 +1184,72 @@ impl AceApp {
                         .bg(p.surface_subtle)
                         .children(match server_info {
                             Some(s) => vec![
-                                kv_line("Engine", &s.engine_name, p),
-                                kv_line("Version", &s.version, p),
-                                kv_line("Distribution", &s.version_comment, p),
-                                kv_line("Host", &format!("{}:{}", s.host, s.port), p),
-                                kv_line("Current User", &s.current_user, p),
+                                kv_line(t(Msg::Engine), &s.engine_name, p),
+                                kv_line(t(Msg::Version), &s.version, p),
+                                kv_line(t(Msg::Distribution), &s.version_comment, p),
+                                kv_line(t(Msg::Host), &format!("{}:{}", s.host, s.port), p),
+                                kv_line(t(Msg::CurrentUser), &s.current_user, p),
                                 kv_line(
-                                    "Current Database",
+                                    t(Msg::CurrentDatabase),
                                     s.current_database.as_deref().unwrap_or("—"),
                                     p,
                                 ),
-                                kv_line("Connection Charset", &s.charset, p),
+                                kv_line(t(Msg::ConnectionCharset), &s.charset, p),
                             ],
                             None => vec![div()
                                 .text_xs()
                                 .text_color(p.text_muted)
-                                .child("Server info unavailable")
+                                .child(t(Msg::ServerInfoUnavailable))
                                 .into_any_element()],
                         })
                         .into_any_element(),
                 };
 
                 modal_shell(
-                    "Server Tools".into(),
+                    t(Msg::ServerTools),
                     px(760.),
                     p,
                     cx,
                     v_flex()
                         .gap(px(10.))
                         .child(
-                            h_flex()
-                                .gap(px(4.))
-                                .children(
-                                    [
-                                        (ServerToolsTab::Processes, "Processlist", Lucide::Activity),
-                                        (
-                                            ServerToolsTab::Variables,
-                                            "Variables",
-                                            Lucide::SlidersHorizontal,
-                                        ),
-                                        (ServerToolsTab::Users, "Users", Lucide::Users),
-                                        (ServerToolsTab::ServerInfo, "Server Info", Lucide::Server),
-                                    ]
-                                    .into_iter()
-                                    .map(|(t, lbl, ic)| {
-                                        Button::new(SharedString::from(format!("st-tab-{lbl}")))
-                                            .ghost()
-                                            .small()
-                                            .toggled(active == t)
-                                            .icon(Icon::new(ic).size(px(12.)))
-                                            .label(lbl)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                if let Some(ModalState::ServerTools {
-                                                    tab, ..
-                                                }) = this.modal.as_mut()
-                                                {
-                                                    *tab = t;
-                                                }
-                                                cx.notify();
-                                            }))
-                                    }),
-                                ),
+                            h_flex().gap(px(4.)).children(
+                                [
+                                    (
+                                        ServerToolsTab::Processes,
+                                        t(Msg::Processlist),
+                                        Lucide::Activity,
+                                    ),
+                                    (
+                                        ServerToolsTab::Variables,
+                                        t(Msg::Variables),
+                                        Lucide::SlidersHorizontal,
+                                    ),
+                                    (ServerToolsTab::Users, t(Msg::Users), Lucide::Users),
+                                    (
+                                        ServerToolsTab::ServerInfo,
+                                        t(Msg::ServerInfo),
+                                        Lucide::Server,
+                                    ),
+                                ]
+                                .into_iter()
+                                .map(|(t, lbl, ic)| {
+                                    Button::new(SharedString::from(format!("st-tab-{lbl}")))
+                                        .ghost()
+                                        .small()
+                                        .toggled(active == t)
+                                        .icon(Icon::new(ic).size(px(12.)))
+                                        .label(lbl)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(ModalState::ServerTools { tab, .. }) =
+                                                this.modal.as_mut()
+                                            {
+                                                *tab = t;
+                                            }
+                                            cx.notify();
+                                        }))
+                                }),
+                            ),
                         )
                         .when_some(error.clone(), |el, err| {
                             el.child(div().text_xs().text_color(p.danger).child(err))
@@ -1229,7 +1263,7 @@ impl AceApp {
                             Button::new("st-close")
                                 .outline()
                                 .small()
-                                .label("Done")
+                                .label(t(Msg::Done))
                                 .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                         )
                         .into_any_element(),
@@ -1258,13 +1292,14 @@ impl AceApp {
 }
 
 fn modal_shell(
-    title: String,
+    title: impl Into<SharedString>,
     width: Pixels,
     p: Palette,
     cx: &mut Context<AceApp>,
     body: AnyElement,
     footer: AnyElement,
 ) -> AnyElement {
+    let title: SharedString = title.into();
     v_flex()
         .id("modal-card")
         .w(width)
@@ -1317,7 +1352,8 @@ fn modal_shell(
         .into_any_element()
 }
 
-fn modal_row(label: &'static str, field: impl IntoElement, p: Palette) -> AnyElement {
+fn modal_row(label: impl Into<SharedString>, field: impl IntoElement, p: Palette) -> AnyElement {
+    let label: SharedString = label.into();
     h_flex()
         .w_full()
         .gap(px(10.))
@@ -1335,7 +1371,8 @@ fn modal_row(label: &'static str, field: impl IntoElement, p: Palette) -> AnyEle
         .into_any_element()
 }
 
-fn kv_line(k: &'static str, v: &str, p: Palette) -> AnyElement {
+fn kv_line(k: impl Into<SharedString>, v: &str, p: Palette) -> AnyElement {
+    let k: SharedString = k.into();
     h_flex()
         .w_full()
         .gap(px(12.))

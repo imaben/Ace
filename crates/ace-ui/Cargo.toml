@@ -29,4 +29,5 @@ anyhow = { workspace = true }
 parking_lot = { workspace = true }
 # Latest GPUI Kit (bundles GPUI + components + assets)
 gpui-kit = "0.10.0"
+sys-locale = { workspace = true }
 lsp-types = { version = "0.97", features = ["proposed"] }

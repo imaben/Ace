@@ -13,14 +13,18 @@ use crate::gui::shortcuts::{mod_binding, mod_shortcut};
 use crate::gui::sql_complete::{ColumnHint, SchemaCatalog, SqlCompletionProvider};
 use crate::gui::sql_highlight::sql_highlighter_factory;
 use crate::gui::state::{
-    filter_op_by_label, sorted_variables, ConfirmAction, ConnectionDraft, ConnectionFormInputs,
-    LoadingScope, LoadingTracker, ModalState, PendingQueryUpdate, QueryCellEdit, QueryDrawerTab,
-    ServerToolsTab, WorkspaceSession, WorkspaceTab, DEFAULT_PAGE_SIZE, FILTER_OPS,
+    sorted_variables, ConfirmAction, ConnectionDraft, ConnectionFormInputs, LoadingScope,
+    LoadingTracker, ModalState, PendingQueryUpdate, QueryCellEdit, QueryDrawerTab, ServerToolsTab,
+    WorkspaceSession, WorkspaceTab, DEFAULT_PAGE_SIZE,
 };
 use crate::gui::theme::{apply_theme, Palette};
 use crate::gui::window_tabs::{
     active_index_after_close, cascade_offset, next_tab_index, prev_tab_index,
     snapshot_for_duplicate, DuplicateTabSnapshot,
+};
+use crate::i18n::{
+    current_locale, filter_op_by_label, filter_ops_localized, init_from_setting, is_custom_where,
+    persist_locale, set_current_locale, t, t_str, tf, Locale, Msg,
 };
 use crate::views::MainViewTab;
 use ace_core::{
@@ -70,6 +74,9 @@ actions!(
         PrevWindowTab,
         ToggleConsole,
         DismissModal,
+        SetLanguageEnglish,
+        SetLanguageChinese,
+        ToggleLanguage,
     ]
 );
 
@@ -148,25 +155,257 @@ fn read_input_val(entity: &Entity<InputState>, cx: &App) -> String {
     entity.read(cx).value().to_string()
 }
 
+fn set_input_placeholder(
+    entity: &Entity<InputState>,
+    placeholder: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut Context<AceApp>,
+) {
+    let placeholder = placeholder.into();
+    entity.update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
+}
+
+fn query_editor_placeholder() -> String {
+    tf(
+        Msg::WriteSqlPlaceholder,
+        &[
+            ("current", &mod_shortcut("Enter")),
+            ("current_alt", &mod_shortcut("R")),
+            ("all", &mod_shortcut("Shift+R")),
+        ],
+    )
+}
+
+fn set_grid_empty(
+    table: &Entity<TableState<AceGridDelegate>>,
+    label: SharedString,
+    cx: &mut Context<AceApp>,
+) {
+    table.update(cx, |state, cx| {
+        state.delegate_mut().set_empty_label(label);
+        cx.notify();
+    });
+}
+
+fn refresh_draft_placeholders(
+    draft: &crate::gui::state::ConnectionDraft,
+    window: &mut Window,
+    cx: &mut Context<AceApp>,
+) {
+    let i = &draft.inputs;
+    set_input_placeholder(&i.name, t(Msg::OptionalName), window, cx);
+    set_input_placeholder(&i.password, t(Msg::Password), window, cx);
+    set_input_placeholder(&i.database, t(Msg::Optional), window, cx);
+    set_input_placeholder(&i.ssh_host, t(Msg::SshHost), window, cx);
+    set_input_placeholder(&i.ssh_user, t(Msg::SshUser), window, cx);
+    set_input_placeholder(&i.ssh_password, t(Msg::SshPassword), window, cx);
+    set_input_placeholder(&i.ssh_remote_socket, t(Msg::Optional), window, cx);
+    set_input_placeholder(&i.ssl_key, t(Msg::OptionalClientKey), window, cx);
+    set_input_placeholder(&i.ssl_cert, t(Msg::OptionalClientCert), window, cx);
+    set_input_placeholder(&i.ssl_ca, t(Msg::OptionalCaCert), window, cx);
+    set_input_placeholder(
+        &i.timezone_fixed,
+        t(Msg::TimezoneFixedPlaceholder),
+        window,
+        cx,
+    );
+    set_input_placeholder(&i.favorites_search, t(Msg::SearchFavorites), window, cx);
+}
+
+fn refresh_session_placeholders(
+    session: &crate::gui::state::WorkspaceSession,
+    window: &mut Window,
+    cx: &mut Context<AceApp>,
+) {
+    set_input_placeholder(
+        &session.content_filter_value,
+        t(Msg::FilterValuePlaceholder),
+        window,
+        cx,
+    );
+    set_input_placeholder(
+        &session.cell_edit_input,
+        t(Msg::EditSelectedCell),
+        window,
+        cx,
+    );
+    set_input_placeholder(&session.query_cell_edit_input, t(Msg::EditCell), window, cx);
+    set_input_placeholder(&session.object_filter, t(Msg::FilterTables), window, cx);
+    set_input_placeholder(&session.console_filter, t(Msg::FilterConsole), window, cx);
+    set_input_placeholder(
+        &session.table_comment_input,
+        t(Msg::TableComment),
+        window,
+        cx,
+    );
+    session.query_editor.update(cx, |ed, cx| {
+        ed.set_placeholder(query_editor_placeholder(), window, cx);
+    });
+
+    let current_col = session
+        .filter_col_select
+        .read(cx)
+        .selected_value()
+        .map(|v| v.to_string());
+    let columns = session.content_columns.clone();
+    let mut filter_items: Vec<SharedString> = vec![t(Msg::CustomWhere)];
+    filter_items.extend(columns.iter().cloned().map(Into::into));
+    session.filter_col_select.update(cx, |sel, cx| {
+        sel.set_items(SearchableVec::new(filter_items.clone()), window, cx);
+        match current_col.as_deref() {
+            None => sel.set_selected_index(Some(IndexPath::new(0)), window, cx),
+            Some(label) if is_custom_where(label) => {
+                sel.set_selected_index(Some(IndexPath::new(0)), window, cx)
+            }
+            Some(name) => {
+                if let Some(idx) = columns.iter().position(|c| c == name) {
+                    sel.set_selected_index(Some(IndexPath::new(idx + 1)), window, cx);
+                }
+            }
+        }
+    });
+    let filter_ops: Vec<SharedString> = filter_ops_localized()
+        .into_iter()
+        .map(|(l, _)| l.into())
+        .collect();
+    session.filter_op_select.update(cx, |sel, cx| {
+        let current = sel.selected_value().map(|v| v.to_string());
+        sel.set_items(SearchableVec::new(filter_ops.clone()), window, cx);
+        if let Some(label) = current {
+            let op = filter_op_by_label(&label);
+            if let Some(idx) = filter_ops_localized()
+                .iter()
+                .position(|(_, candidate)| *candidate == op)
+            {
+                sel.set_selected_index(Some(IndexPath::new(idx)), window, cx);
+            }
+        }
+    });
+
+    set_grid_empty(&session.content_table, t(Msg::NoRows), cx);
+    set_grid_empty(&session.structure_table, t(Msg::NoColumns), cx);
+    set_grid_empty(&session.index_table, t(Msg::NoIndexes), cx);
+    set_grid_empty(&session.relation_table, t(Msg::NoForeignKeys), cx);
+    set_grid_empty(&session.trigger_table, t(Msg::NoTriggers), cx);
+    set_grid_empty(
+        &session.query_result_table,
+        t(Msg::RunQueryToSeeResults),
+        cx,
+    );
+}
+
+fn refresh_all_localized_placeholders(app: &AceApp, window: &mut Window, cx: &mut Context<AceApp>) {
+    for tab in &app.tabs {
+        refresh_draft_placeholders(&tab.draft, window, cx);
+        if let Some(session) = &tab.session {
+            refresh_session_placeholders(session, window, cx);
+        }
+    }
+}
+
+pub(crate) fn apply_locale(locale: Locale, cx: &mut App) {
+    set_current_locale(locale);
+    persist_locale(locale);
+    install_menus(cx);
+    for handle in cx.windows() {
+        if let Some(handle) = handle.downcast::<AceApp>() {
+            let _ = handle.update(cx, |app, window, cx| {
+                app.refresh_localized_ui(window, cx);
+            });
+        }
+    }
+}
+
+fn install_menus(cx: &mut App) {
+    cx.set_menus(vec![
+        Menu {
+            name: t(Msg::MenuAce),
+            items: vec![
+                MenuItem::os_submenu(t_str(Msg::MenuServices), SystemMenuType::Services),
+                MenuItem::separator(),
+                MenuItem::action(t_str(Msg::QuitAce), Quit),
+            ],
+            disabled: false,
+        },
+        Menu {
+            name: t(Msg::MenuFile),
+            items: vec![
+                MenuItem::action(t_str(Msg::NewConnectionWindow), NewWindow),
+                MenuItem::action(t_str(Msg::NewConnectionTab), NewWindowTab),
+                MenuItem::action(t_str(Msg::DuplicateConnectionTab), DuplicateConnectionTab),
+                MenuItem::separator(),
+                MenuItem::action(t_str(Msg::CloseTab), CloseWindowTab),
+            ],
+            disabled: false,
+        },
+        Menu {
+            name: t(Msg::MenuEdit),
+            items: vec![
+                MenuItem::os_action(t_str(Msg::Undo), InputUndo, OsAction::Undo),
+                MenuItem::os_action(t_str(Msg::Redo), InputRedo, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action(t_str(Msg::Cut), InputCut, OsAction::Cut),
+                MenuItem::os_action(t_str(Msg::Copy), InputCopy, OsAction::Copy),
+                MenuItem::os_action(t_str(Msg::Paste), InputPaste, OsAction::Paste),
+                MenuItem::os_action(t_str(Msg::SelectAll), InputSelectAll, OsAction::SelectAll),
+            ],
+            disabled: false,
+        },
+        Menu {
+            name: t(Msg::MenuView),
+            items: vec![
+                MenuItem::action(t_str(Msg::TabStructure), TabStructure),
+                MenuItem::action(t_str(Msg::TabContent), TabContent),
+                MenuItem::action(t_str(Msg::TabRelations), TabRelations),
+                MenuItem::action(t_str(Msg::TabTriggers), TabTriggers),
+                MenuItem::action(t_str(Msg::TabTableInfo), TabTableInfo),
+                MenuItem::action(t_str(Msg::TabQuery), TabQuery),
+                MenuItem::separator(),
+                MenuItem::action(t_str(Msg::ToggleSqlConsole), ToggleConsole),
+                MenuItem::separator(),
+                MenuItem::action(Locale::English.native_name(), SetLanguageEnglish),
+                MenuItem::action(Locale::ChineseSimplified.native_name(), SetLanguageChinese),
+            ],
+            disabled: false,
+        },
+        Menu {
+            name: t(Msg::MenuWindow),
+            items: vec![
+                MenuItem::action(t_str(Msg::NextTab), NextWindowTab),
+                MenuItem::action(t_str(Msg::PreviousTab), PrevWindowTab),
+            ],
+            disabled: false,
+        },
+        Menu {
+            name: t(Msg::MenuQuery),
+            items: vec![
+                MenuItem::action(t_str(Msg::RunCurrentQuery), RunQueryCurrent),
+                MenuItem::action(t_str(Msg::RunAllQueries), RunQueryAll),
+            ],
+            disabled: false,
+        },
+    ]);
+}
+
 fn create_draft(
     window: &mut Window,
     cx: &mut Context<AceApp>,
     subs: &mut Vec<Subscription>,
 ) -> ConnectionDraft {
     let inputs = ConnectionFormInputs {
-        name: new_input(window, cx, "", "Optional Name", false),
+        name: new_input(window, cx, "", t(Msg::OptionalName), false),
         host: new_input(window, cx, "127.0.0.1", "127.0.0.1", false),
         port: new_input(window, cx, "3306", "3306", false),
         user: new_input(window, cx, "root", "root", false),
-        password: new_input(window, cx, "", "Password", true),
-        database: new_input(window, cx, "", "Optional", false),
+        password: new_input(window, cx, "", t(Msg::Password), true),
+        database: new_input(window, cx, "", t(Msg::Optional), false),
         socket: new_input(window, cx, "", "/tmp/mysql.sock", false),
-        ssh_host: new_input(window, cx, "", "SSH Host", false),
-        ssh_user: new_input(window, cx, "", "SSH User", false),
-        ssh_password: new_input(window, cx, "", "SSH Password", true),
+        ssh_host: new_input(window, cx, "", t(Msg::SshHost), false),
+        ssh_user: new_input(window, cx, "", t(Msg::SshUser), false),
+        ssh_password: new_input(window, cx, "", t(Msg::SshPassword), true),
         ssh_port: new_input(window, cx, "22", "22", false),
         ssh_key: new_input(window, cx, "", "~/.ssh/id_ed25519", false),
-        ssh_remote_socket: new_input(window, cx, "", "Optional", false),
+        ssh_remote_socket: new_input(window, cx, "", t(Msg::Optional), false),
         aws_profile: new_input(window, cx, "default", "default", false),
         aws_region: new_input(window, cx, "", "us-east-1", false),
         vault_host: new_input(window, cx, "", "vault.example.com", false),
@@ -174,11 +413,11 @@ fn create_draft(
         vault_oidc: new_input(window, cx, "oidc", "oidc", false),
         vault_mount: new_input(window, cx, "databases_credentials", "mount", false),
         vault_role: new_input(window, cx, "", "role", false),
-        ssl_key: new_input(window, cx, "", "Optional client key", false),
-        ssl_cert: new_input(window, cx, "", "Optional client cert", false),
-        ssl_ca: new_input(window, cx, "", "Optional CA cert", false),
-        timezone_fixed: new_input(window, cx, "UTC", "UTC / +08:00", false),
-        favorites_search: new_input(window, cx, "", "Search Favorites", false),
+        ssl_key: new_input(window, cx, "", t(Msg::OptionalClientKey), false),
+        ssl_cert: new_input(window, cx, "", t(Msg::OptionalClientCert), false),
+        ssl_ca: new_input(window, cx, "", t(Msg::OptionalCaCert), false),
+        timezone_fixed: new_input(window, cx, "UTC", t(Msg::TimezoneFixedPlaceholder), false),
+        favorites_search: new_input(window, cx, "", t(Msg::SearchFavorites), false),
     };
 
     // Live filter favorites & live tab title updates
@@ -243,10 +482,10 @@ impl AceApp {
         let mut favorites = load_favorites().unwrap_or_default();
         if favorites.roots.is_empty() {
             let mut local_mysql = ConnectionInfo::mysql_local();
-            local_mysql.name = "Local MySQL".into();
+            local_mysql.name = t_str(Msg::LocalMysql).to_string();
             local_mysql.color_index = 4;
 
-            let mut grp = FavoriteNode::group("Favorites");
+            let mut grp = FavoriteNode::group(t_str(Msg::Favorites));
             if let FavoriteNode::Group { children, .. } = &mut grp {
                 children.push(FavoriteNode::connection(local_mysql));
                 children.push(FavoriteNode::connection(demo_connection()));
@@ -307,6 +546,11 @@ impl AceApp {
     pub(crate) fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dark_mode = !cx.theme().is_dark();
         apply_theme(self.dark_mode, Some(window), cx);
+        cx.notify();
+    }
+
+    pub(crate) fn refresh_localized_ui(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        refresh_all_localized_placeholders(self, window, cx);
         cx.notify();
     }
 
@@ -849,7 +1093,7 @@ impl AceApp {
         let d = &mut self.active_tab_mut().draft;
         d.selected_favorite = Some(target_id);
         d.retained_password = secret_pwd;
-        d.test_status = Some((true, "Favorite saved".into()));
+        d.test_status = Some((true, t_str(Msg::FavoriteSaved).to_string()));
         let _ = save_favorites(&self.favorites);
         cx.notify();
     }
@@ -901,11 +1145,9 @@ impl AceApp {
             .or(self.active_tab().draft.selected_group);
         if let Some(id) = target {
             self.modal = Some(ModalState::Confirm {
-                title: "Delete Favorite".into(),
-                message:
-                    "Remove the selected favorite (or group) from your list? This cannot be undone."
-                        .into(),
-                confirm_label: "Delete".into(),
+                title: t_str(Msg::DeleteFavorite).to_string(),
+                message: t_str(Msg::DeleteFavoriteMessage).to_string(),
+                confirm_label: t_str(Msg::Delete).to_string(),
                 action: ConfirmAction::DeleteFavorite(id),
             });
             cx.notify();
@@ -914,7 +1156,7 @@ impl AceApp {
 
     pub(crate) fn open_new_group_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.modal = Some(ModalState::NewGroup {
-            name: new_input(window, cx, "", "Group Name", false),
+            name: new_input(window, cx, "", t(Msg::GroupName), false),
         });
         cx.notify();
     }
@@ -955,8 +1197,8 @@ impl AceApp {
             _ => return,
         };
         let msg = match export_favorites_plist(&self.favorites, std::path::Path::new(&path_str)) {
-            Ok(()) => format!("Exported favorites to {path_str}"),
-            Err(e) => format!("Export failed: {e}"),
+            Ok(()) => tf(Msg::ExportedFavoritesTo, &[("path", &path_str)]),
+            Err(e) => tf(Msg::ExportFailed, &[("error", &e.to_string())]),
         };
         if let Some(ModalState::FavoritesPlist { status, .. }) = self.modal.as_mut() {
             *status = Some(msg);
@@ -976,9 +1218,12 @@ impl AceApp {
                     self.favorites.add_root(root);
                 }
                 let _ = save_favorites(&self.favorites);
-                format!("Imported {count} connections from {path_str}")
+                tf(
+                    Msg::ImportedConnectionsFrom,
+                    &[("count", &count.to_string()), ("path", &path_str)],
+                )
             }
-            Err(e) => format!("Import failed: {e}"),
+            Err(e) => tf(Msg::ImportFailed, &[("error", &e.to_string())]),
         };
         if let Some(ModalState::FavoritesPlist { status, .. }) = self.modal.as_mut() {
             *status = Some(msg);
@@ -1018,7 +1263,8 @@ impl AceApp {
                     tab.draft.testing = false;
                     match res {
                         Ok(msg) => {
-                            tab.draft.test_status = Some((true, format!("Connected — {msg}")))
+                            tab.draft.test_status =
+                                Some((true, tf(Msg::ConnectedWithMsg, &[("msg", &msg)])))
                         }
                         Err(e) => tab.draft.test_status = Some((false, e.to_string())),
                     }
@@ -1187,7 +1433,7 @@ impl AceApp {
         );
         self._subscriptions.push(db_sub);
 
-        let filter_cols: Vec<SharedString> = vec!["Custom WHERE".into()];
+        let filter_cols: Vec<SharedString> = vec![t(Msg::CustomWhere)];
         let filter_col_select = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(filter_cols),
@@ -1197,7 +1443,10 @@ impl AceApp {
             )
             .searchable(true)
         });
-        let filter_ops: Vec<SharedString> = FILTER_OPS.iter().map(|(l, _)| (*l).into()).collect();
+        let filter_ops: Vec<SharedString> = filter_ops_localized()
+            .into_iter()
+            .map(|(l, _)| l.into())
+            .collect();
         let filter_op_select = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(filter_ops),
@@ -1207,13 +1456,7 @@ impl AceApp {
             )
         });
 
-        let content_filter_value = new_input(
-            window,
-            cx,
-            "",
-            "Value (or raw WHERE clause when Custom WHERE selected)…",
-            false,
-        );
+        let content_filter_value = new_input(window, cx, "", t(Msg::FilterValuePlaceholder), false);
         let filter_enter_sub = cx.subscribe_in(
             &content_filter_value,
             window,
@@ -1225,7 +1468,7 @@ impl AceApp {
         );
         self._subscriptions.push(filter_enter_sub);
 
-        let cell_edit_input = new_input(window, cx, "", "Edit selected cell…", false);
+        let cell_edit_input = new_input(window, cx, "", t(Msg::EditSelectedCell), false);
         let cell_enter_sub = cx.subscribe_in(
             &cell_edit_input,
             window,
@@ -1237,7 +1480,7 @@ impl AceApp {
         );
         self._subscriptions.push(cell_enter_sub);
 
-        let query_cell_edit_input = new_input(window, cx, "", "Edit cell…", false);
+        let query_cell_edit_input = new_input(window, cx, "", t(Msg::EditCell), false);
         let query_cell_edit_sub = cx.subscribe_in(
             &query_cell_edit_input,
             window,
@@ -1262,7 +1505,7 @@ impl AceApp {
 
         let content_table = cx.new(|cx| {
             TableState::new(
-                AceGridDelegate::new("No rows", true).with_on_sort(on_sort),
+                AceGridDelegate::new(t(Msg::NoRows), true).with_on_sort(on_sort),
                 window,
                 cx,
             )
@@ -1293,7 +1536,7 @@ impl AceApp {
         self._subscriptions.push(content_sub);
 
         let structure_table = cx.new(|cx| {
-            TableState::new(AceGridDelegate::new("No columns", false), window, cx)
+            TableState::new(AceGridDelegate::new(t(Msg::NoColumns), false), window, cx)
                 .row_selectable(true)
                 .col_resizable(true)
         });
@@ -1319,7 +1562,7 @@ impl AceApp {
         self._subscriptions.push(struct_sub);
 
         let index_table = cx.new(|cx| {
-            TableState::new(AceGridDelegate::new("No indexes", false), window, cx)
+            TableState::new(AceGridDelegate::new(t(Msg::NoIndexes), false), window, cx)
                 .row_selectable(true)
                 .col_resizable(true)
         });
@@ -1338,9 +1581,13 @@ impl AceApp {
         self._subscriptions.push(idx_sub);
 
         let relation_table = cx.new(|cx| {
-            TableState::new(AceGridDelegate::new("No foreign keys", false), window, cx)
-                .row_selectable(true)
-                .col_resizable(true)
+            TableState::new(
+                AceGridDelegate::new(t(Msg::NoForeignKeys), false),
+                window,
+                cx,
+            )
+            .row_selectable(true)
+            .col_resizable(true)
         });
         let rel_sub = cx.subscribe_in(
             &relation_table,
@@ -1357,7 +1604,7 @@ impl AceApp {
         self._subscriptions.push(rel_sub);
 
         let trigger_table = cx.new(|cx| {
-            TableState::new(AceGridDelegate::new("No triggers", false), window, cx)
+            TableState::new(AceGridDelegate::new(t(Msg::NoTriggers), false), window, cx)
                 .row_selectable(true)
                 .col_resizable(true)
         });
@@ -1377,7 +1624,7 @@ impl AceApp {
 
         let query_result_table = cx.new(|cx| {
             TableState::new(
-                AceGridDelegate::new("Run a query to see results", false),
+                AceGridDelegate::new(t(Msg::RunQueryToSeeResults), false),
                 window,
                 cx,
             )
@@ -1397,8 +1644,8 @@ impl AceApp {
         );
         self._subscriptions.push(qres_sub);
 
-        let object_filter = new_input(window, cx, "", "Filter tables…", false);
-        let console_filter = new_input(window, cx, "", "Filter console…", false);
+        let object_filter = new_input(window, cx, "", t(Msg::FilterTables), false);
+        let console_filter = new_input(window, cx, "", t(Msg::FilterConsole), false);
         for live_filter in [&object_filter, &console_filter] {
             self._subscriptions.push(cx.subscribe_in(
                 live_filter,
@@ -1433,12 +1680,7 @@ impl AceApp {
         let query_editor = cx.new(|cx| {
             let mut ed = EditorState::new(window, cx)
                 .language("sql")
-                .placeholder(format!(
-                    "Write SQL queries here… ({} / {} to run current, {} to run all)",
-                    mod_shortcut("Enter"),
-                    mod_shortcut("R"),
-                    mod_shortcut("Shift+R"),
-                ));
+                .placeholder(query_editor_placeholder());
             ed.set_highlighter_factory(sql_highlighter_factory(), cx);
             ed.lsp_mut().completion_provider =
                 Some(Rc::new(SqlCompletionProvider::new(provider_catalog)));
@@ -1501,7 +1743,7 @@ impl AceApp {
             content_filter_value,
             selected_cell: None,
             cell_edit_input,
-            table_comment_input: new_input(window, cx, "", "Table comment", false),
+            table_comment_input: new_input(window, cx, "", t(Msg::TableComment), false),
             query_editor,
             query_results: Vec::new(),
             query_source_sqls: Vec::new(),
@@ -1573,9 +1815,10 @@ impl AceApp {
             return;
         };
         let conn = session.conn.clone();
-        session
-            .loading
-            .begin(LoadingScope::Objects, format!("Loading `{database}`…"));
+        session.loading.begin(
+            LoadingScope::Objects,
+            tf(Msg::LoadingDatabase, &[("name", &database)]),
+        );
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1623,9 +1866,9 @@ impl AceApp {
                                 t.delegate_mut().clear();
                                 t.refresh(cx);
                             });
-                            s.status = format!("Database: {db}");
+                            s.status = tf(Msg::DatabaseLabel, &[("db", &db)]);
                         }
-                        Err(e) => s.status = format!("Switch DB error: {e}"),
+                        Err(e) => s.status = tf(Msg::SwitchDbError, &[("error", &e.to_string())]),
                     }
                 }
                 cx.notify();
@@ -1648,7 +1891,7 @@ impl AceApp {
         let current_db = session.current_db.clone();
         session
             .loading
-            .begin(LoadingScope::Objects, "Refreshing databases…");
+            .begin(LoadingScope::Objects, t_str(Msg::RefreshingDatabases));
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1699,9 +1942,12 @@ impl AceApp {
                                 sel_state.set_items(SearchableVec::new(items), window, cx);
                                 sel_state.set_selected_index(sel, window, cx);
                             });
-                            s.status = format!("Refreshed ({} objects)", s.objects.len());
+                            s.status = tf(
+                                Msg::RefreshedObjects,
+                                &[("count", &s.objects.len().to_string())],
+                            );
                         }
-                        Err(e) => s.status = format!("Refresh failed: {e}"),
+                        Err(e) => s.status = tf(Msg::RefreshFailed, &[("error", &e.to_string())]),
                     }
                 }
                 cx.notify();
@@ -1727,7 +1973,7 @@ impl AceApp {
         let db = session.current_db.clone();
         session
             .loading
-            .begin(LoadingScope::Objects, "Refreshing tables…");
+            .begin(LoadingScope::Objects, t_str(Msg::RefreshingTables));
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1755,9 +2001,12 @@ impl AceApp {
                             });
 
                             s.objects = objs;
-                            s.status = format!("{} objects", s.objects.len());
+                            s.status = tf(
+                                Msg::ObjectsCount,
+                                &[("count", &s.objects.len().to_string())],
+                            );
                         }
-                        Err(e) => s.status = format!("Error: {e}"),
+                        Err(e) => s.status = tf(Msg::ErrorWithMsg, &[("error", &e.to_string())]),
                     }
                 }
                 cx.notify();
@@ -1802,12 +2051,14 @@ impl AceApp {
         session.selected_trigger_row = None;
         session.table_load_seq = session.table_load_seq.wrapping_add(1);
         let seq = session.table_load_seq;
-        session
-            .loading
-            .begin(LoadingScope::Structure, format!("Loading `{table}`…"));
-        session
-            .loading
-            .begin(LoadingScope::Content, format!("Loading `{table}`…"));
+        session.loading.begin(
+            LoadingScope::Structure,
+            tf(Msg::LoadingTable, &[("table", &table)]),
+        );
+        session.loading.begin(
+            LoadingScope::Content,
+            tf(Msg::LoadingTable, &[("table", &table)]),
+        );
         let filter_inp = session.content_filter_value.clone();
         set_input_val(&filter_inp, "", window, cx);
         cx.notify();
@@ -1856,7 +2107,7 @@ impl AceApp {
                             s.content_columns = page.columns.clone();
                             s.row_count = page.total_count;
                             s.content_raw = Some(page.raw_result);
-                            let mut filter_items: Vec<SharedString> = vec!["Custom WHERE".into()];
+                            let mut filter_items: Vec<SharedString> = vec![t(Msg::CustomWhere)];
                             filter_items.extend(page.columns.iter().cloned().map(Into::into));
                             s.filter_col_select.update(cx, |sel, cx| {
                                 sel.set_items(SearchableVec::new(filter_items), window, cx);
@@ -1868,14 +2119,17 @@ impl AceApp {
                                     .set_data(page.columns, page.cells, None, false);
                                 t.refresh(cx);
                             });
-                            s.status = format!(
-                                "{}.{table} — {} rows",
-                                s.current_db,
-                                s.row_count.unwrap_or(0)
+                            s.status = tf(
+                                Msg::TableRows,
+                                &[
+                                    ("db", &s.current_db),
+                                    ("table", &table),
+                                    ("count", &s.row_count.unwrap_or(0).to_string()),
+                                ],
                             );
                         }
                         Err(e) => {
-                            s.status = format!("Content error: {e}");
+                            s.status = tf(Msg::ContentError, &[("error", &e.to_string())]);
                         }
                     }
                 }
@@ -1947,7 +2201,8 @@ impl AceApp {
         let sort_col = s.sort_column.clone();
         let sort_desc = s.sort_desc;
         let seq = s.table_load_seq;
-        s.loading.begin(LoadingScope::Content, "Loading rows…");
+        s.loading
+            .begin(LoadingScope::Content, t_str(Msg::LoadingRows));
         s.selected_cell = None;
         cx.notify();
 
@@ -1992,16 +2247,21 @@ impl AceApp {
                                 );
                                 t.refresh(cx);
                             });
-                            s.status = format!(
-                                "{}.{} — {}–{} of {}",
-                                s.current_db,
-                                s.selected_table.as_deref().unwrap_or("?"),
-                                if loaded == 0 { 0 } else { offset + 1 },
-                                offset + loaded,
-                                s.row_count.unwrap_or(0)
+                            let start = if loaded == 0 { 0 } else { offset + 1 };
+                            let end = offset + loaded;
+                            let table_name = s.selected_table.clone().unwrap_or_else(|| "?".into());
+                            s.status = tf(
+                                Msg::TableRowsRange,
+                                &[
+                                    ("db", &s.current_db),
+                                    ("table", &table_name),
+                                    ("start", &start.to_string()),
+                                    ("end", &end.to_string()),
+                                    ("total", &s.row_count.unwrap_or(0).to_string()),
+                                ],
                             );
                         }
-                        Err(e) => s.status = format!("Error: {e}"),
+                        Err(e) => s.status = tf(Msg::ErrorWithMsg, &[("error", &e.to_string())]),
                     }
                 }
                 cx.notify();
@@ -2047,7 +2307,7 @@ impl AceApp {
             .read(cx)
             .selected_value()
             .map(|v| v.to_string())
-            .unwrap_or_else(|| "Custom WHERE".into());
+            .unwrap_or_else(|| t_str(Msg::CustomWhere).to_string());
         let op_label = s
             .filter_op_select
             .read(cx)
@@ -2057,7 +2317,7 @@ impl AceApp {
         let raw_val = read_input_val(&s.content_filter_value, cx);
         let dialect = s.conn.dialect();
 
-        let where_sql = if col_choice == "Custom WHERE" {
+        let where_sql = if is_custom_where(&col_choice) {
             let trimmed = raw_val
                 .trim()
                 .trim_start_matches("WHERE")
@@ -2249,7 +2509,8 @@ impl AceApp {
         let conn = s.conn.clone();
         let offset = s.page_offset;
         if let Some(s) = self.active_tab_mut().session.as_mut() {
-            s.loading.begin(LoadingScope::Content, "Saving cell…");
+            s.loading
+                .begin(LoadingScope::Content, t_str(Msg::SavingCell));
         }
         cx.notify();
 
@@ -2264,10 +2525,10 @@ impl AceApp {
                     s.loading.end(LoadingScope::Content);
                     match res {
                         Ok(_) => {
-                            s.status = format!("Updated `{col_name}`");
+                            s.status = tf(Msg::UpdatedColumn, &[("column", &col_name)]);
                             this.load_content_page(offset, window, cx);
                         }
-                        Err(e) => s.status = format!("Update failed: {e}"),
+                        Err(e) => s.status = tf(Msg::UpdateFailed, &[("error", &e.to_string())]),
                     }
                 }
                 cx.notify();
@@ -2312,7 +2573,7 @@ impl AceApp {
             col,
             column_name: col_name,
             is_null,
-            textarea: new_textarea(window, cx, val, "Field value…"),
+            textarea: new_textarea(window, cx, val, t(Msg::FieldValue)),
         });
         cx.notify();
     }
@@ -2357,7 +2618,7 @@ impl AceApp {
         };
         if let Some(cell) = s.content_table.read(cx).delegate().cell(row, col) {
             cx.write_to_clipboard(ClipboardItem::new_string(cell.display.clone()));
-            self.set_session_status("Copied cell value", cx);
+            self.set_session_status(t_str(Msg::CopiedCellValue), cx);
         }
     }
 
@@ -2369,14 +2630,14 @@ impl AceApp {
             return;
         };
         let Some((row, _)) = s.selected_cell else {
-            self.set_session_status("Select a row first", cx);
+            self.set_session_status(t_str(Msg::SelectARowFirst), cx);
             return;
         };
         let (_, all) = Self::row_keys(s, row, cx);
         if let Ok(sql) = ace_sql::build_insert_typed(&s.conn.dialect(), &s.current_db, &table, &all)
         {
             cx.write_to_clipboard(ClipboardItem::new_string(format!("{sql};")));
-            self.set_session_status("Copied INSERT statement", cx);
+            self.set_session_status(t_str(Msg::CopiedInsertStatement), cx);
         }
     }
 
@@ -2392,9 +2653,9 @@ impl AceApp {
                 .iter()
                 .map(|c| {
                     let placeholder = if c.auto_increment {
-                        "AUTO_INCREMENT (leave NULL)".into()
+                        t_str(Msg::AutoIncrementLeaveNull).to_string()
                     } else if let Some(d) = &c.default {
-                        format!("default: {d}")
+                        tf(Msg::DefaultValue, &[("value", d)])
                     } else {
                         c.full_type.clone()
                     };
@@ -2463,7 +2724,7 @@ impl AceApp {
                     return;
                 }
             };
-        self.exec_and_reload_content(sql, "Row inserted", window, cx);
+        self.exec_and_reload_content(sql, t_str(Msg::RowInserted), window, cx);
     }
 
     pub(crate) fn duplicate_selected_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2474,7 +2735,7 @@ impl AceApp {
             return;
         };
         let Some((row, _)) = s.selected_cell else {
-            self.set_session_status("Select a row to duplicate", cx);
+            self.set_session_status(t_str(Msg::SelectARowToDuplicate), cx);
             return;
         };
         let (_, all) = Self::row_keys(s, row, cx);
@@ -2494,7 +2755,7 @@ impl AceApp {
             .filter(|(c, _, _)| !auto_inc_cols.contains(c))
             .collect();
         match ace_sql::build_insert_typed(&s.conn.dialect(), &s.current_db, &table, &entries) {
-            Ok(sql) => self.exec_and_reload_content(sql, "Row duplicated", window, cx),
+            Ok(sql) => self.exec_and_reload_content(sql, t_str(Msg::RowDuplicated), window, cx),
             Err(e) => self.set_session_status(e, cx),
         }
     }
@@ -2507,16 +2768,17 @@ impl AceApp {
             return;
         };
         let Some((row_ix, _)) = s.selected_cell else {
-            self.set_session_status("Select a row first", cx);
+            self.set_session_status(t_str(Msg::SelectARowFirst), cx);
             return;
         };
+        let row_no = (s.page_offset + row_ix + 1).to_string();
         self.modal = Some(ModalState::Confirm {
-            title: "Delete Row".into(),
-            message: format!(
-                "Delete row {} from `{table}`? This operation cannot be undone.",
-                s.page_offset + row_ix + 1
+            title: t_str(Msg::DeleteRow).to_string(),
+            message: tf(
+                Msg::DeleteRowMessage,
+                &[("row", &row_no), ("table", &table)],
             ),
-            confirm_label: "Delete Row".into(),
+            confirm_label: t_str(Msg::DeleteRow).to_string(),
             action: ConfirmAction::DeleteRow { table, row_ix },
         });
         cx.notify();
@@ -2535,7 +2797,8 @@ impl AceApp {
         };
         let conn = s.conn.clone();
         let offset = s.page_offset;
-        s.loading.begin(LoadingScope::Content, "Updating rows…");
+        s.loading
+            .begin(LoadingScope::Content, t_str(Msg::UpdatingRows));
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -2551,7 +2814,7 @@ impl AceApp {
                             s.status = ok_msg.into();
                             this.load_content_page(offset, window, cx);
                         }
-                        Err(e) => s.status = format!("Error: {e}"),
+                        Err(e) => s.status = tf(Msg::ErrorWithMsg, &[("error", &e.to_string())]),
                     }
                 }
                 cx.notify();
@@ -2589,9 +2852,9 @@ impl AceApp {
             return;
         };
         self.modal = Some(ModalState::Confirm {
-            title: format!("Drop Database `{db}`"),
-            message: format!("Permanently drop database `{db}` and EVERY table inside it?"),
-            confirm_label: "Drop Database".into(),
+            title: tf(Msg::DropDatabaseTitle, &[("db", &db)]),
+            message: tf(Msg::DropDatabaseMessage, &[("db", &db)]),
+            confirm_label: t_str(Msg::DropDatabase).to_string(),
             action: ConfirmAction::DropDatabase(db),
         });
         cx.notify();
@@ -2618,7 +2881,8 @@ impl AceApp {
             return;
         };
         let conn = s.conn.clone();
-        s.loading.begin(LoadingScope::Objects, "Creating database…");
+        s.loading
+            .begin(LoadingScope::Objects, t_str(Msg::CreatingDatabase));
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -2631,10 +2895,10 @@ impl AceApp {
                     s.loading.end(LoadingScope::Objects);
                     match res {
                         Ok(_) => {
-                            s.status = format!("Created database `{db_name}`");
+                            s.status = tf(Msg::CreatedDatabase, &[("db", &db_name)]);
                             this.refresh_databases_and_tables(window, cx);
                         }
-                        Err(e) => s.status = format!("Create DB failed: {e}"),
+                        Err(e) => s.status = tf(Msg::CreateDbFailed, &[("error", &e.to_string())]),
                     }
                 }
                 cx.notify();
@@ -2675,7 +2939,8 @@ impl AceApp {
         let is_sqlite = s.info.engine == EngineKind::Sqlite;
         let sql = ace_sql::create_table_sql(&s.current_db, &tbl, Some(&eng), Some(&cs), is_sqlite);
         let conn = s.conn.clone();
-        s.loading.begin(LoadingScope::Objects, "Creating table…");
+        s.loading
+            .begin(LoadingScope::Objects, t_str(Msg::CreatingTable));
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -2688,11 +2953,13 @@ impl AceApp {
                     s.loading.end(LoadingScope::Objects);
                     match res {
                         Ok(_) => {
-                            s.status = format!("Created table `{tbl}`");
+                            s.status = tf(Msg::CreatedTable, &[("table", &tbl)]);
                             this.refresh_current_database_objects(window, cx);
                             this.select_table(tbl, window, cx);
                         }
-                        Err(e) => s.status = format!("Create table failed: {e}"),
+                        Err(e) => {
+                            s.status = tf(Msg::CreateTableFailed, &[("error", &e.to_string())])
+                        }
                     }
                 }
                 cx.notify();
@@ -2713,7 +2980,7 @@ impl AceApp {
         };
         self.modal = Some(ModalState::RenameTable {
             old_name: tbl.clone(),
-            new_name: new_input(window, cx, tbl, "New table name", false),
+            new_name: new_input(window, cx, tbl, t(Msg::NewTableName), false),
         });
         cx.notify();
     }
@@ -2740,7 +3007,8 @@ impl AceApp {
             ace_sql::rename_table_sql(&s.current_db, &old_name, &new_tbl)
         };
         let conn = s.conn.clone();
-        s.loading.begin(LoadingScope::Objects, "Renaming table…");
+        s.loading
+            .begin(LoadingScope::Objects, t_str(Msg::RenamingTable));
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -2753,11 +3021,11 @@ impl AceApp {
                     s.loading.end(LoadingScope::Objects);
                     match res {
                         Ok(_) => {
-                            s.status = format!("Renamed to `{new_tbl}`");
+                            s.status = tf(Msg::RenamedTo, &[("name", &new_tbl)]);
                             this.refresh_current_database_objects(window, cx);
                             this.select_table(new_tbl, window, cx);
                         }
-                        Err(e) => s.status = format!("Rename failed: {e}"),
+                        Err(e) => s.status = tf(Msg::RenameFailed, &[("error", &e.to_string())]),
                     }
                 }
                 cx.notify();
@@ -2777,9 +3045,9 @@ impl AceApp {
             return;
         };
         self.modal = Some(ModalState::Confirm {
-            title: format!("Drop Table `{tbl}`"),
-            message: format!("Permanently drop table `{tbl}` and ALL of its data?"),
-            confirm_label: "Drop Table".into(),
+            title: tf(Msg::DropTableTitle, &[("table", &tbl)]),
+            message: tf(Msg::DropTableMessage, &[("table", &tbl)]),
+            confirm_label: t_str(Msg::DropTable).to_string(),
             action: ConfirmAction::DropTable(tbl),
         });
         cx.notify();
@@ -2795,9 +3063,9 @@ impl AceApp {
             return;
         };
         self.modal = Some(ModalState::Confirm {
-            title: format!("Truncate Table `{tbl}`"),
-            message: format!("Delete EVERY row from `{tbl}`? This cannot be undone."),
-            confirm_label: "Truncate".into(),
+            title: tf(Msg::TruncateTableTitle, &[("table", &tbl)]),
+            message: tf(Msg::TruncateTableMessage, &[("table", &tbl)]),
+            confirm_label: t_str(Msg::Truncate).to_string(),
             action: ConfirmAction::TruncateTable(tbl),
         });
         cx.notify();
@@ -2825,8 +3093,8 @@ impl AceApp {
             ),
             nullable: true,
             auto_increment: false,
-            default_val: new_input(window, cx, "", "Optional default", false),
-            comment: new_input(window, cx, "", "Optional comment", false),
+            default_val: new_input(window, cx, "", t(Msg::OptionalDefault), false),
+            comment: new_input(window, cx, "", t(Msg::OptionalComment), false),
         });
         cx.notify();
     }
@@ -2843,7 +3111,7 @@ impl AceApp {
             return;
         };
         let Some(row_ix) = s.selected_structure_row else {
-            self.set_session_status("Select a column row first", cx);
+            self.set_session_status(t_str(Msg::SelectAColumnRowFirst), cx);
             return;
         };
         let Some(col) = s
@@ -2865,14 +3133,14 @@ impl AceApp {
                 window,
                 cx,
                 col.default.unwrap_or_default(),
-                "Optional",
+                t(Msg::Optional),
                 false,
             ),
             comment: new_input(
                 window,
                 cx,
                 col.comment.unwrap_or_default(),
-                "Optional",
+                t(Msg::Optional),
                 false,
             ),
         });
@@ -2934,7 +3202,7 @@ impl AceApp {
             Some(old) => ace_sql::change_column_sql(&s.current_db, &table, &old, &meta),
             None => ace_sql::add_column_sql(&s.current_db, &table, &meta),
         };
-        self.exec_ddl_and_reload_table(sql, "Column saved", window, cx);
+        self.exec_ddl_and_reload_table(sql, t_str(Msg::ColumnSaved), window, cx);
     }
 
     pub(crate) fn request_drop_selected_column(&mut self, cx: &mut Context<Self>) {
@@ -2945,7 +3213,7 @@ impl AceApp {
             return;
         };
         let Some(row_ix) = s.selected_structure_row else {
-            self.set_session_status("Select a column first", cx);
+            self.set_session_status(t_str(Msg::SelectAColumnFirst), cx);
             return;
         };
         let Some(col) = s
@@ -2957,9 +3225,12 @@ impl AceApp {
             return;
         };
         self.modal = Some(ModalState::Confirm {
-            title: format!("Drop Column `{col}`"),
-            message: format!("Drop column `{col}` from table `{table}`?"),
-            confirm_label: "Drop Column".into(),
+            title: tf(Msg::DropColumnTitle, &[("column", &col)]),
+            message: tf(
+                Msg::DropColumnMessage,
+                &[("column", &col), ("table", &table)],
+            ),
+            confirm_label: t_str(Msg::DropColumn).to_string(),
             action: ConfirmAction::DropColumn { table, column: col },
         });
         cx.notify();
@@ -3007,7 +3278,7 @@ impl AceApp {
             return;
         };
         let sql = ace_sql::add_index_sql(&s.current_db, &table, &idx_name, &cols, unique);
-        self.exec_ddl_and_reload_table(sql, "Index added", window, cx);
+        self.exec_ddl_and_reload_table(sql, t_str(Msg::IndexAdded), window, cx);
     }
 
     pub(crate) fn request_drop_selected_index(&mut self, cx: &mut Context<Self>) {
@@ -3018,7 +3289,7 @@ impl AceApp {
             return;
         };
         let Some(row_ix) = s.selected_index_row else {
-            self.set_session_status("Select an index first", cx);
+            self.set_session_status(t_str(Msg::SelectAnIndexFirst), cx);
             return;
         };
         let Some(idx_name) = s
@@ -3030,9 +3301,12 @@ impl AceApp {
             return;
         };
         self.modal = Some(ModalState::Confirm {
-            title: format!("Drop Index `{idx_name}`"),
-            message: format!("Drop index `{idx_name}` on `{table}`?"),
-            confirm_label: "Drop Index".into(),
+            title: tf(Msg::DropIndexTitle, &[("name", &idx_name)]),
+            message: tf(
+                Msg::DropIndexMessage,
+                &[("name", &idx_name), ("table", &table)],
+            ),
+            confirm_label: t_str(Msg::DropIndex).to_string(),
             action: ConfirmAction::DropIndex {
                 table,
                 index: idx_name,
@@ -3131,7 +3405,7 @@ impl AceApp {
                 del.trim()
             },
         );
-        self.exec_ddl_and_reload_table(sql, "Foreign key added", window, cx);
+        self.exec_ddl_and_reload_table(sql, t_str(Msg::ForeignKeyAdded), window, cx);
     }
 
     pub(crate) fn request_drop_selected_relation(&mut self, cx: &mut Context<Self>) {
@@ -3142,7 +3416,7 @@ impl AceApp {
             return;
         };
         let Some(row_ix) = s.selected_relation_row else {
-            self.set_session_status("Select a foreign key first", cx);
+            self.set_session_status(t_str(Msg::SelectAForeignKeyFirst), cx);
             return;
         };
         let Some(fk_name) = s
@@ -3154,9 +3428,12 @@ impl AceApp {
             return;
         };
         self.modal = Some(ModalState::Confirm {
-            title: format!("Drop Foreign Key `{fk_name}`"),
-            message: format!("Drop foreign key `{fk_name}` from `{table}`?"),
-            confirm_label: "Drop Foreign Key".into(),
+            title: tf(Msg::DropForeignKeyTitle, &[("name", &fk_name)]),
+            message: tf(
+                Msg::DropForeignKeyMessage,
+                &[("name", &fk_name), ("table", &table)],
+            ),
+            confirm_label: t_str(Msg::DropForeignKey).to_string(),
             action: ConfirmAction::DropForeignKey {
                 table,
                 constraint: fk_name,
@@ -3205,7 +3482,7 @@ impl AceApp {
         };
         let sql =
             ace_sql::create_trigger_sql(&s.current_db, &tname, &timing, &event, &table, &stmt);
-        self.exec_ddl_and_reload_table(sql, "Trigger created", window, cx);
+        self.exec_ddl_and_reload_table(sql, t_str(Msg::TriggerCreated), window, cx);
     }
 
     pub(crate) fn request_drop_selected_trigger(&mut self, cx: &mut Context<Self>) {
@@ -3213,16 +3490,16 @@ impl AceApp {
             return;
         };
         let Some(row_ix) = s.selected_trigger_row else {
-            self.set_session_status("Select a trigger first", cx);
+            self.set_session_status(t_str(Msg::SelectATriggerFirst), cx);
             return;
         };
         let Some(trigger) = s.triggers.get(row_ix).map(|t| t.name.clone()) else {
             return;
         };
         self.modal = Some(ModalState::Confirm {
-            title: format!("Drop Trigger `{trigger}`"),
-            message: format!("Permanently drop trigger `{trigger}`?"),
-            confirm_label: "Drop Trigger".into(),
+            title: tf(Msg::DropTriggerTitle, &[("name", &trigger)]),
+            message: tf(Msg::DropTriggerMessage, &[("name", &trigger)]),
+            confirm_label: t_str(Msg::DropTrigger).to_string(),
             action: ConfirmAction::DropTrigger { trigger },
         });
         cx.notify();
@@ -3237,7 +3514,7 @@ impl AceApp {
         };
         let comment = read_input_val(&s.table_comment_input, cx);
         let sql = ace_sql::alter_table_comment_sql(&s.current_db, &table, &comment);
-        self.exec_ddl_and_reload_table(sql, "Updated table comment", window, cx);
+        self.exec_ddl_and_reload_table(sql, t_str(Msg::UpdatedTableComment), window, cx);
     }
 
     pub(crate) fn run_table_maintenance(
@@ -3272,7 +3549,7 @@ impl AceApp {
         };
         let conn = s.conn.clone();
         s.loading
-            .begin(LoadingScope::Structure, "Applying schema change…");
+            .begin(LoadingScope::Structure, t_str(Msg::ApplyingSchemaChange));
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -3288,7 +3565,7 @@ impl AceApp {
                             s.status = ok_msg.into();
                             this.reload_selected_table(window, cx);
                         }
-                        Err(e) => s.status = format!("SQL error: {e}"),
+                        Err(e) => s.status = tf(Msg::SqlError, &[("error", &e.to_string())]),
                     }
                 }
                 cx.notify();
@@ -3336,7 +3613,8 @@ impl AceApp {
                     return;
                 };
                 let conn = s.conn.clone();
-                s.loading.begin(LoadingScope::Objects, "Dropping database…");
+                s.loading
+                    .begin(LoadingScope::Objects, t_str(Msg::DroppingDatabase));
                 cx.notify();
                 cx.spawn_in(window, async move |this, cx| {
                     let res = tokio_rt()
@@ -3348,7 +3626,9 @@ impl AceApp {
                             s.loading.end(LoadingScope::Objects);
                             match res {
                                 Ok(_) => this.refresh_databases_and_tables(window, cx),
-                                Err(e) => s.status = format!("Drop DB failed: {e}"),
+                                Err(e) => {
+                                    s.status = tf(Msg::DropDbFailed, &[("error", &e.to_string())])
+                                }
                             }
                         }
                         cx.notify();
@@ -3365,7 +3645,8 @@ impl AceApp {
                 let is_sqlite = s.info.engine == EngineKind::Sqlite;
                 let sql = ace_sql::drop_table_sql(&s.current_db, &table, is_sqlite);
                 let conn = s.conn.clone();
-                s.loading.begin(LoadingScope::Objects, "Dropping table…");
+                s.loading
+                    .begin(LoadingScope::Objects, t_str(Msg::DroppingTable));
                 cx.notify();
 
                 cx.spawn_in(window, async move |this, cx| {
@@ -3380,10 +3661,13 @@ impl AceApp {
                                 Ok(_) => {
                                     s.selected_table = None;
                                     s.table_meta = None;
-                                    s.status = format!("Dropped `{table}`");
+                                    s.status = tf(Msg::DroppedTable, &[("table", &table)]);
                                     this.refresh_current_database_objects(window, cx);
                                 }
-                                Err(e) => s.status = format!("Drop table failed: {e}"),
+                                Err(e) => {
+                                    s.status =
+                                        tf(Msg::DropTableFailed, &[("error", &e.to_string())])
+                                }
                             }
                         }
                         cx.notify();
@@ -3401,28 +3685,28 @@ impl AceApp {
                     &table,
                     s.info.engine == EngineKind::Sqlite,
                 );
-                self.exec_and_reload_content(sql, "Table truncated", window, cx);
+                self.exec_and_reload_content(sql, t_str(Msg::TableTruncated), window, cx);
             }
             ConfirmAction::DropColumn { table, column } => {
                 let Some(s) = self.active_tab().session.as_ref() else {
                     return;
                 };
                 let sql = ace_sql::drop_column_sql(&s.current_db, &table, &column);
-                self.exec_ddl_and_reload_table(sql, "Column dropped", window, cx);
+                self.exec_ddl_and_reload_table(sql, t_str(Msg::ColumnDropped), window, cx);
             }
             ConfirmAction::DropIndex { table, index } => {
                 let Some(s) = self.active_tab().session.as_ref() else {
                     return;
                 };
                 let sql = ace_sql::drop_index_sql(&s.current_db, &table, &index);
-                self.exec_ddl_and_reload_table(sql, "Index dropped", window, cx);
+                self.exec_ddl_and_reload_table(sql, t_str(Msg::IndexDropped), window, cx);
             }
             ConfirmAction::DropForeignKey { table, constraint } => {
                 let Some(s) = self.active_tab().session.as_ref() else {
                     return;
                 };
                 let sql = ace_sql::drop_foreign_key_sql(&s.current_db, &table, &constraint);
-                self.exec_ddl_and_reload_table(sql, "Foreign key dropped", window, cx);
+                self.exec_ddl_and_reload_table(sql, t_str(Msg::ForeignKeyDropped), window, cx);
             }
             ConfirmAction::DropTrigger { trigger } => {
                 let Some(s) = self.active_tab().session.as_ref() else {
@@ -3433,7 +3717,7 @@ impl AceApp {
                     &trigger,
                     s.info.engine == EngineKind::Sqlite,
                 );
-                self.exec_ddl_and_reload_table(sql, "Trigger dropped", window, cx);
+                self.exec_ddl_and_reload_table(sql, t_str(Msg::TriggerDropped), window, cx);
             }
             ConfirmAction::DeleteRow { table, row_ix } => {
                 let Some(s) = self.active_tab().session.as_ref() else {
@@ -3447,7 +3731,9 @@ impl AceApp {
                     &pks,
                     &all,
                 ) {
-                    Ok(sql) => self.exec_and_reload_content(sql, "Row deleted", window, cx),
+                    Ok(sql) => {
+                        self.exec_and_reload_content(sql, t_str(Msg::RowDeleted), window, cx)
+                    }
                     Err(e) => self.set_session_status(e, cx),
                 }
             }
@@ -3499,10 +3785,11 @@ impl AceApp {
         let session_id = s.info.id.to_string();
         let sql_history = sql_to_run.clone();
         if let Some(s) = self.active_tab_mut().session.as_mut() {
-            s.loading.begin(LoadingScope::Query, "Running query…");
+            s.loading
+                .begin(LoadingScope::Query, t_str(Msg::RunningQuery));
             s.main_tab = MainViewTab::CustomQuery;
             s.query_error = None;
-            s.query_message = "Running…".into();
+            s.query_message = t_str(Msg::Running).to_string();
         }
         cx.notify();
 
@@ -3550,20 +3837,32 @@ impl AceApp {
                                     t.refresh(cx);
                                 });
                                 s.query_message = if non_empty_sets.len() > 1 {
-                                    format!(
-                                        "{} result sets — {rows_n} rows ({ms} ms)",
-                                        non_empty_sets.len()
+                                    tf(
+                                        Msg::ResultSetsRowsTime,
+                                        &[
+                                            ("count", &non_empty_sets.len().to_string()),
+                                            ("rows", &rows_n.to_string()),
+                                            ("ms", &ms.to_string()),
+                                        ],
                                     )
                                 } else {
-                                    format!("{rows_n} rows ({ms} ms)")
+                                    tf(
+                                        Msg::RowsTime,
+                                        &[("rows", &rows_n.to_string()), ("ms", &ms.to_string())],
+                                    )
                                 };
                             } else {
                                 s.query_result_table.update(cx, |t, cx| {
                                     t.delegate_mut().clear();
                                     t.refresh(cx);
                                 });
-                                s.query_message = format!(
-                                    "OK — {count} statement(s), {affected} affected ({ms} ms)"
+                                s.query_message = tf(
+                                    Msg::OkStatementsAffected,
+                                    &[
+                                        ("count", &count.to_string()),
+                                        ("affected", &affected.to_string()),
+                                        ("ms", &ms.to_string()),
+                                    ],
                                 );
                             }
                             s.query_results = non_empty_sets;
@@ -3583,7 +3882,7 @@ impl AceApp {
                         Err(e) => {
                             let err_s = e.to_string();
                             s.query_error = Some(err_s.clone());
-                            s.query_message = "Query failed".into();
+                            s.query_message = t_str(Msg::QueryFailed).to_string();
                             s.query_results.clear();
                             s.query_source_sqls.clear();
                             s.query_edit = None;
@@ -3832,8 +4131,8 @@ impl AceApp {
         let Some(result) = s.query_results.get(s.active_result_idx).cloned() else {
             self.exit_query_cell_edit(cx);
             self.show_query_edit_notice(
-                "Cannot update cell",
-                "The query result is no longer available.".into(),
+                t_str(Msg::CannotUpdateCell),
+                t_str(Msg::QueryResultNoLongerAvailable).to_string(),
                 cx,
             );
             return;
@@ -3889,7 +4188,7 @@ impl AceApp {
             }
             Err(err) => {
                 self.exit_query_cell_edit(cx);
-                self.show_query_edit_notice("Cannot update cell", err.to_string(), cx);
+                self.show_query_edit_notice(t_str(Msg::CannotUpdateCell), err.to_string(), cx);
             }
         }
     }
@@ -3909,10 +4208,12 @@ impl AceApp {
         let conn = s.conn.clone();
         let db = database.clone();
         let tbl = table.clone();
-        self.set_session_status(format!("Loading structure for `{table}`…"), cx);
+        self.set_session_status(tf(Msg::LoadingStructureForTable, &[("table", &table)]), cx);
         if let Some(s) = self.active_tab_mut().session.as_mut() {
-            s.loading
-                .begin(LoadingScope::Query, format!("Loading `{table}`…"));
+            s.loading.begin(
+                LoadingScope::Query,
+                tf(Msg::LoadingTable, &[("table", &table)]),
+            );
             s.query_edit_ignore_blur = true;
         }
         cx.notify();
@@ -3935,8 +4236,11 @@ impl AceApp {
                         Err(e) => {
                             this.exit_query_cell_edit(cx);
                             this.show_query_edit_notice(
-                                "Cannot update cell",
-                                format!("Failed to load table metadata for `{table}`: {e}"),
+                                t_str(Msg::CannotUpdateCell),
+                                tf(
+                                    Msg::FailedToLoadTableMetadata,
+                                    &[("table", &table), ("error", &e.to_string())],
+                                ),
                                 cx,
                             );
                         }
@@ -4018,8 +4322,9 @@ impl AceApp {
         let conn = s.conn.clone();
         let sql_clone = sql.clone();
         if let Some(s) = self.active_tab_mut().session.as_mut() {
-            s.loading.begin(LoadingScope::Query, "Updating cell…");
-            s.status = "Updating cell…".into();
+            s.loading
+                .begin(LoadingScope::Query, t_str(Msg::UpdatingCell));
+            s.status = t_str(Msg::UpdatingCell).to_string();
         }
         cx.notify();
 
@@ -4036,20 +4341,18 @@ impl AceApp {
                         Ok(out) if out.affected_rows == 0 => {
                             this.restore_query_cell(row, col, original, cx);
                             if let Some(s) = this.session_by_tab_mut(tab_id) {
-                                s.status = "Update did not match any row; the cell was reverted.".into();
+                                s.status = t_str(Msg::UpdateDidNotMatchAnyRow).to_string();
                             }
                             this.modal = Some(ModalState::Notice {
-                                title: "Update did not change any row".into(),
-                                message: "The UPDATE ran successfully but matched 0 rows. The cell was reverted to its original value.".into(),
+                                title: t_str(Msg::UpdateDidNotChangeAnyRow).to_string(),
+                                message: t_str(Msg::UpdateZeroRowsReverted).to_string(),
                             });
                         }
                         Ok(_) => {
                             if let Some(s) = this.session_by_tab_mut(tab_id) {
                                 if let Some(result) = s.query_results.get_mut(result_idx) {
-                                    if let Some(value) = result
-                                        .rows
-                                        .get_mut(row)
-                                        .and_then(|r| r.get_mut(col))
+                                    if let Some(value) =
+                                        result.rows.get_mut(row).and_then(|r| r.get_mut(col))
                                     {
                                         let set_null = new_cell.is_null;
                                         let text = if set_null {
@@ -4064,17 +4367,17 @@ impl AceApp {
                                     t.delegate_mut().set_cell(row, col, new_cell);
                                     t.refresh(cx);
                                 });
-                                s.status = "Cell updated".into();
+                                s.status = t_str(Msg::CellUpdated).to_string();
                             }
                         }
                         Err(e) => {
                             this.restore_query_cell(row, col, original, cx);
                             this.modal = Some(ModalState::Notice {
-                                title: "Update failed".into(),
+                                title: t_str(Msg::UpdateFailedTitle).to_string(),
                                 message: e.to_string(),
                             });
                             if let Some(s) = this.session_by_tab_mut(tab_id) {
-                                s.status = format!("Update failed: {e}");
+                                s.status = tf(Msg::UpdateFailed, &[("error", &e.to_string())]);
                             }
                         }
                     }
@@ -4200,7 +4503,7 @@ impl AceApp {
             return;
         }
         self.modal = Some(ModalState::SaveQueryFavorite {
-            name: new_input(window, cx, "", "Favorite query name", false),
+            name: new_input(window, cx, "", t(Msg::FavoriteQueryName), false),
             sql,
         });
         cx.notify();
@@ -4264,16 +4567,20 @@ impl AceApp {
         };
         let (source_label, table_name, result) = if s.main_tab == MainViewTab::CustomQuery {
             if let Some(res) = s.query_results.get(s.active_result_idx).cloned() {
-                ("Query Result".into(), None, res)
+                (t_str(Msg::QueryResult).to_string(), None, res)
             } else {
-                self.set_session_status("No query result to export", cx);
+                self.set_session_status(t_str(Msg::NoQueryResultToExport), cx);
                 return;
             }
         } else if let Some(res) = s.content_raw.clone() {
             let tbl = s.selected_table.clone();
-            (tbl.clone().unwrap_or_else(|| "Table".into()), tbl, res)
+            (
+                tbl.clone().unwrap_or_else(|| t_str(Msg::Table).to_string()),
+                tbl,
+                res,
+            )
         } else {
-            self.set_session_status("Select a table or run a query first", cx);
+            self.set_session_status(t_str(Msg::SelectTableOrRunQueryFirst), cx);
             return;
         };
         let default_name = table_name.as_deref().unwrap_or("export");
@@ -4349,8 +4656,8 @@ impl AceApp {
             this.update_in(cx, |this, _window, cx| {
                 if let Some(ModalState::Export { status, .. }) = this.modal.as_mut() {
                     *status = Some(match res {
-                        Ok(n) => format!("Exported {n} rows successfully."),
-                        Err(e) => format!("Export failed: {e}"),
+                        Ok(n) => tf(Msg::ExportedRowsSuccessfully, &[("count", &n.to_string())]),
+                        Err(e) => tf(Msg::ExportFailed, &[("error", &e.to_string())]),
                     });
                 }
                 cx.notify();
@@ -4380,7 +4687,7 @@ impl AceApp {
                     return;
                 }
                 *running = true;
-                *status = Some("Importing…".into());
+                *status = Some(t_str(Msg::Importing).to_string());
                 read_input_val(path, cx)
             }
             _ => return,
@@ -4404,10 +4711,15 @@ impl AceApp {
                     *running = false;
                     match res {
                         Ok((n, ms)) => {
-                            *status = Some(format!("Imported {n} statement(s) in {ms} ms."));
+                            *status = Some(tf(
+                                Msg::ImportedStatements,
+                                &[("count", &n.to_string()), ("ms", &ms.to_string())],
+                            ));
                             this.refresh_current_database_objects(window, cx);
                         }
-                        Err(e) => *status = Some(format!("Import failed: {e}")),
+                        Err(e) => {
+                            *status = Some(tf(Msg::ImportFailed, &[("error", &e.to_string())]))
+                        }
                     }
                 }
                 cx.notify();
@@ -4420,7 +4732,7 @@ impl AceApp {
     pub(crate) fn open_server_tools_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let proc_table = cx.new(|cx| {
             TableState::new(
-                AceGridDelegate::new("No active processes", false),
+                AceGridDelegate::new(t(Msg::NoActiveProcesses), false),
                 window,
                 cx,
             )
@@ -4446,7 +4758,7 @@ impl AceApp {
 
         let var_table = cx.new(|cx| {
             TableState::new(
-                AceGridDelegate::new("No server variables", false),
+                AceGridDelegate::new(t(Msg::NoServerVariables), false),
                 window,
                 cx,
             )
@@ -4454,12 +4766,16 @@ impl AceApp {
             .col_resizable(true)
         });
         let user_table = cx.new(|cx| {
-            TableState::new(AceGridDelegate::new("No users visible", false), window, cx)
-                .row_selectable(true)
-                .col_resizable(true)
+            TableState::new(
+                AceGridDelegate::new(t(Msg::NoUsersVisible), false),
+                window,
+                cx,
+            )
+            .row_selectable(true)
+            .col_resizable(true)
         });
 
-        let var_filter = new_input(window, cx, "", "Filter variables…", false);
+        let var_filter = new_input(window, cx, "", t(Msg::FilterVariables), false);
         let vf_sub = cx.subscribe_in(
             &var_filter,
             window,
@@ -4526,14 +4842,14 @@ impl AceApp {
                     *ulist = users.clone();
 
                     let p_headers = vec![
-                        "ID".into(),
-                        "User".into(),
-                        "Host".into(),
-                        "DB".into(),
-                        "Command".into(),
-                        "Time (s)".into(),
-                        "State".into(),
-                        "Info".into(),
+                        t_str(Msg::ColId).to_string(),
+                        t_str(Msg::ColUser).to_string(),
+                        t_str(Msg::ColHost).to_string(),
+                        t_str(Msg::ColDb).to_string(),
+                        t_str(Msg::ColCommand).to_string(),
+                        t_str(Msg::ColTimeSeconds).to_string(),
+                        t_str(Msg::ColState).to_string(),
+                        t_str(Msg::ColInfo).to_string(),
                     ];
                     let p_rows: Vec<Vec<GridCell>> = procs
                         .into_iter()
@@ -4555,7 +4871,10 @@ impl AceApp {
                         t.refresh(cx);
                     });
 
-                    let u_headers = vec!["User".into(), "Host".into()];
+                    let u_headers = vec![
+                        t_str(Msg::ColUser).to_string(),
+                        t_str(Msg::ColHost).to_string(),
+                    ];
                     let u_rows: Vec<Vec<GridCell>> = users
                         .into_iter()
                         .map(|u| vec![GridCell::text(u.user), GridCell::text(u.host)])
@@ -4584,7 +4903,10 @@ impl AceApp {
             return;
         };
         let q = read_input_val(var_filter, cx).to_lowercase();
-        let headers = vec!["Variable".into(), "Value".into()];
+        let headers = vec![
+            t_str(Msg::Variable).to_string(),
+            t_str(Msg::Value).to_string(),
+        ];
         let rows: Vec<Vec<GridCell>> = variables
             .iter()
             .filter(|(k, v)| {
@@ -4910,12 +5232,27 @@ pub fn run_gui() {
 
     app.run(|cx| {
         init(cx);
+        let settings = ace_store::load_settings().unwrap_or_default();
+        init_from_setting(&settings.general.language);
         cx.on_action(|_: &Quit, cx| {
             cx.quit();
         });
         cx.on_action(|_: &NewWindow, cx| {
             open_main_window(cx);
             cx.activate(true);
+        });
+        cx.on_action(|_: &SetLanguageEnglish, cx| {
+            apply_locale(Locale::English, cx);
+        });
+        cx.on_action(|_: &SetLanguageChinese, cx| {
+            apply_locale(Locale::ChineseSimplified, cx);
+        });
+        cx.on_action(|_: &ToggleLanguage, cx| {
+            let next = match current_locale() {
+                Locale::English => Locale::ChineseSimplified,
+                Locale::ChineseSimplified => Locale::English,
+            };
+            apply_locale(next, cx);
         });
 
         let bindings = vec![
@@ -4975,71 +5312,7 @@ pub fn run_gui() {
         };
         cx.bind_keys(bindings);
 
-        cx.set_menus(vec![
-            Menu {
-                name: "Ace".into(),
-                items: vec![
-                    MenuItem::os_submenu("Services", SystemMenuType::Services),
-                    MenuItem::separator(),
-                    MenuItem::action("Quit Ace", Quit),
-                ],
-                disabled: false,
-            },
-            Menu {
-                name: "File".into(),
-                items: vec![
-                    MenuItem::action("New Connection Window", NewWindow),
-                    MenuItem::action("New Connection Tab", NewWindowTab),
-                    MenuItem::action("Duplicate Connection Tab", DuplicateConnectionTab),
-                    MenuItem::separator(),
-                    MenuItem::action("Close Tab", CloseWindowTab),
-                ],
-                disabled: false,
-            },
-            Menu {
-                name: "Edit".into(),
-                items: vec![
-                    MenuItem::os_action("Undo", InputUndo, OsAction::Undo),
-                    MenuItem::os_action("Redo", InputRedo, OsAction::Redo),
-                    MenuItem::separator(),
-                    MenuItem::os_action("Cut", InputCut, OsAction::Cut),
-                    MenuItem::os_action("Copy", InputCopy, OsAction::Copy),
-                    MenuItem::os_action("Paste", InputPaste, OsAction::Paste),
-                    MenuItem::os_action("Select All", InputSelectAll, OsAction::SelectAll),
-                ],
-                disabled: false,
-            },
-            Menu {
-                name: "View".into(),
-                items: vec![
-                    MenuItem::action("Structure", TabStructure),
-                    MenuItem::action("Content", TabContent),
-                    MenuItem::action("Relations", TabRelations),
-                    MenuItem::action("Triggers", TabTriggers),
-                    MenuItem::action("Table Info", TabTableInfo),
-                    MenuItem::action("Query", TabQuery),
-                    MenuItem::separator(),
-                    MenuItem::action("Toggle SQL Console", ToggleConsole),
-                ],
-                disabled: false,
-            },
-            Menu {
-                name: "Window".into(),
-                items: vec![
-                    MenuItem::action("Next Tab", NextWindowTab),
-                    MenuItem::action("Previous Tab", PrevWindowTab),
-                ],
-                disabled: false,
-            },
-            Menu {
-                name: "Query".into(),
-                items: vec![
-                    MenuItem::action("Run Current Query", RunQueryCurrent),
-                    MenuItem::action("Run All Queries", RunQueryAll),
-                ],
-                disabled: false,
-            },
-        ]);
+        install_menus(cx);
 
         open_main_window(cx);
         cx.activate(true);

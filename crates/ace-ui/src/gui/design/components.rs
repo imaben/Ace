@@ -167,11 +167,7 @@ pub fn form_row(label: impl Into<SharedString>, field: impl IntoElement) -> impl
         .h(t.layout.control_height)
         .gap(t.space.sm)
         .items_center()
-        .child(
-            div()
-                .w(t.layout.form_label_width)
-                .child(text_muted(label)),
-        )
+        .child(div().w(t.layout.form_label_width).child(text_muted(label)))
         .child(div().flex_1().h(px(26.)).child(field))
 }
 
@@ -288,10 +284,7 @@ pub fn list_row(selected: bool) -> Div {
         .when(selected, |el| el.bg(t.color.selected))
 }
 
-pub fn list_row_button(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-) -> Button {
+pub fn list_row_button(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
     Button::new(eid(id))
         .label(label)
         .ghost()
@@ -312,37 +305,39 @@ pub fn grid_header(columns: &[String]) -> impl IntoElement {
         .bg(t.color.header)
         .border_b_1()
         .border_color(t.color.border)
-        .children(columns.iter().map(|c| {
-            div()
-                .w(px(140.))
-                .child(text_muted(c.clone()))
-        }))
+        .children(
+            columns
+                .iter()
+                .map(|c| div().w(px(140.)).child(text_muted(c.clone()))),
+        )
 }
 
 pub fn grid_body(columns: &[String], rows: &[Vec<String>]) -> AnyElement {
     let t = tokens();
     if columns.is_empty() {
-        return empty_state("No data");
+        return empty_state(crate::i18n::t_str(crate::i18n::Msg::NoData));
     }
     v_flex()
         .flex_1()
         .bg(t.color.window)
         .child(grid_header(columns))
         .child(
-            v_flex().flex_1().children(rows.iter().take(500).enumerate().map(|(i, row)| {
-                h_flex()
-                    .h(t.layout.row_height)
-                    .px(t.space.sm)
-                    .gap(t.space.sm)
-                    .items_center()
-                    .when(i % 2 == 1, |el| el.bg(t.color.zebra))
-                    .children(row.iter().map(|cell| {
-                        div()
-                            .w(px(140.))
-                            .overflow_hidden()
-                            .child(text_label(truncate(cell, 28)))
-                    }))
-            })),
+            v_flex()
+                .flex_1()
+                .children(rows.iter().take(500).enumerate().map(|(i, row)| {
+                    h_flex()
+                        .h(t.layout.row_height)
+                        .px(t.space.sm)
+                        .gap(t.space.sm)
+                        .items_center()
+                        .when(i % 2 == 1, |el| el.bg(t.color.zebra))
+                        .children(row.iter().map(|cell| {
+                            div()
+                                .w(px(140.))
+                                .overflow_hidden()
+                                .child(text_label(truncate(cell, 28)))
+                        }))
+                })),
         )
         .into_any_element()
 }
@@ -439,9 +434,5 @@ pub fn app_shell(toolbar: impl IntoElement, body: impl IntoElement) -> impl Into
 
 /// Horizontal split: sidebar | main.
 pub fn split_h(sidebar: impl IntoElement, main: impl IntoElement) -> impl IntoElement {
-    h_flex()
-        .flex_1()
-        .size_full()
-        .child(sidebar)
-        .child(main)
+    h_flex().flex_1().size_full().child(sidebar).child(main)
 }

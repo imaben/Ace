@@ -29,7 +29,7 @@ Sequel Ace 工作流尚未齐备。
 - 浏览结构、内容、关系、触发器和表信息；自定义 SQL 带有高亮和补全辅助。
 - 附带演示用 SQLite 数据库 `demo/demo.db`，无需服务器也能打开应用。
 - 命令行可将查询结果导出为 SQL、CSV、XML、HTML、DOT 或 JSON。
-- 界面字符串支持英文和简体中文。
+- 界面支持英文和简体中文。默认跟随系统语言（`zh*` 环境使用中文）；可随时通过标签栏的语言按钮或“查看”菜单切换，选择会写入 `settings.toml` 的 `general.language`。
 - `ace update-check` 会查询 GitHub 上最新 Release 的标签，但 **不会** 下载或安装更新；目前也还没有可供检查的正式 Release。
 
 ## 已知限制

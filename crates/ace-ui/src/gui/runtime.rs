@@ -4,6 +4,7 @@
 use crate::gui::console::ConsoleLog;
 use crate::gui::data_grid::GridCell;
 use crate::gui::sql_complete::ColumnHint;
+use crate::i18n::{t_str, tf, Msg};
 use ace_core::{
     parse_connection_string, AceError, AceResult, ConnectionInfo, ConnectionMethod, EngineKind,
 };
@@ -377,7 +378,7 @@ pub async fn connect_session(
 
     let status = match &server_info {
         Some(s) => format!("{} {}", s.engine_name, s.version),
-        None => format!("Connected to {}", info.display_host()),
+        None => tf(Msg::ConnectedTo, &[("target", info.display_host())]),
     };
 
     Ok(ConnectedBundle {
@@ -509,7 +510,7 @@ pub async fn test_connection(info: &ConnectionInfo) -> AceResult<String> {
         let _ = t.close().await;
     }
     ping_res?;
-    Ok(ver.unwrap_or_else(|| "Connection succeeded".into()))
+    Ok(ver.unwrap_or_else(|| t_str(Msg::ConnectionSucceeded).to_string()))
 }
 
 pub fn demo_sqlite_path() -> String {
@@ -532,7 +533,7 @@ pub fn demo_sqlite_path() -> String {
 pub fn demo_connection() -> ConnectionInfo {
     let path = demo_sqlite_path();
     let mut info = parse_connection_string(&format!("sqlite://{path}")).unwrap_or_default();
-    info.name = "Demo SQLite".into();
+    info.name = t_str(Msg::DemoSqlite).to_string();
     info.engine = EngineKind::Sqlite;
     info.color_index = 4;
     info.color = Some("#76b9e8".into());
@@ -599,19 +600,19 @@ pub async fn fetch_structure(
 
 pub fn structure_column_rows(columns: &[ColumnMeta]) -> (Vec<String>, Vec<Vec<GridCell>>) {
     let headers = vec![
-        "Field".into(),
-        "Type".into(),
-        "Length".into(),
-        "Unsigned".into(),
-        "Zerofill".into(),
-        "Binary".into(),
-        "Allow Null".into(),
-        "Key".into(),
-        "Default".into(),
-        "Extra".into(),
-        "Encoding".into(),
-        "Collation".into(),
-        "Comment".into(),
+        t_str(Msg::Field).to_string(),
+        t_str(Msg::Type).to_string(),
+        t_str(Msg::Length).to_string(),
+        t_str(Msg::Unsigned).to_string(),
+        t_str(Msg::Zerofill).to_string(),
+        t_str(Msg::Binary).to_string(),
+        t_str(Msg::AllowNull).to_string(),
+        t_str(Msg::Key).to_string(),
+        t_str(Msg::Default).to_string(),
+        t_str(Msg::Extra).to_string(),
+        t_str(Msg::Encoding).to_string(),
+        t_str(Msg::Collation).to_string(),
+        t_str(Msg::Comment).to_string(),
     ];
     let rows = columns
         .iter()
@@ -670,11 +671,11 @@ pub fn structure_column_rows(columns: &[ColumnMeta]) -> (Vec<String>, Vec<Vec<Gr
 
 pub fn index_rows(indexes: &[IndexMeta]) -> (Vec<String>, Vec<Vec<GridCell>>) {
     let headers = vec![
-        "Key Name".into(),
-        "Type".into(),
-        "Unique".into(),
-        "Columns".into(),
-        "Comment".into(),
+        t_str(Msg::KeyName).to_string(),
+        t_str(Msg::Type).to_string(),
+        t_str(Msg::Unique).to_string(),
+        t_str(Msg::Columns).to_string(),
+        t_str(Msg::Comment).to_string(),
     ];
     let rows = indexes
         .iter()
@@ -702,11 +703,11 @@ pub fn index_rows(indexes: &[IndexMeta]) -> (Vec<String>, Vec<Vec<GridCell>>) {
 
 pub fn relation_rows(fks: &[ForeignKeyMeta]) -> (Vec<String>, Vec<Vec<GridCell>>) {
     let headers = vec![
-        "Name".into(),
-        "Columns".into(),
-        "References".into(),
-        "On Update".into(),
-        "On Delete".into(),
+        t_str(Msg::Name).to_string(),
+        t_str(Msg::Columns).to_string(),
+        t_str(Msg::References).to_string(),
+        t_str(Msg::OnUpdate).to_string(),
+        t_str(Msg::OnDelete).to_string(),
     ];
     let rows = fks
         .iter()
@@ -729,11 +730,11 @@ pub fn relation_rows(fks: &[ForeignKeyMeta]) -> (Vec<String>, Vec<Vec<GridCell>>
 
 pub fn trigger_rows(triggers: &[TriggerMeta]) -> (Vec<String>, Vec<Vec<GridCell>>) {
     let headers = vec![
-        "Name".into(),
-        "Timing".into(),
-        "Event".into(),
-        "Statement".into(),
-        "Definer".into(),
+        t_str(Msg::Name).to_string(),
+        t_str(Msg::Timing).to_string(),
+        t_str(Msg::Event).to_string(),
+        t_str(Msg::Statement).to_string(),
+        t_str(Msg::Definer).to_string(),
     ];
     let rows = triggers
         .iter()
@@ -832,9 +833,12 @@ pub async fn export_data(
 
 pub async fn import_sql_file(conn: &Arc<dyn Connection>, path: &str) -> AceResult<(usize, u64)> {
     let path_str = expand_home(path);
-    let content = tokio::fs::read_to_string(&path_str)
-        .await
-        .map_err(|e| AceError::Io(format!("Failed to read {path_str}: {e}")))?;
+    let content = tokio::fs::read_to_string(&path_str).await.map_err(|e| {
+        AceError::Io(tf(
+            Msg::FailedToReadPath,
+            &[("path", &path_str), ("error", &e.to_string())],
+        ))
+    })?;
     let statements: Vec<String> = ace_sql::split_statements(&content)
         .into_iter()
         .map(|s| s.sql)

@@ -244,16 +244,17 @@ impl LoadingTracker {
         if let Some(lbl) = self.label.as_deref() {
             return lbl;
         }
+        use crate::i18n::{t_str, Msg};
         if self.query() {
-            "Running query…"
+            t_str(Msg::RunningQuery)
         } else if self.content() {
-            "Loading rows…"
+            t_str(Msg::LoadingRows)
         } else if self.structure() {
-            "Loading structure…"
+            t_str(Msg::LoadingStructure)
         } else if self.objects() {
-            "Loading objects…"
+            t_str(Msg::LoadingObjects)
         } else {
-            "Loading…"
+            t_str(Msg::Loading)
         }
     }
 }
@@ -288,7 +289,7 @@ impl WorkspaceTab {
         } else {
             let n = self.draft.inputs.name.read(cx).value().to_string();
             if n.trim().is_empty() {
-                "New Connection".into()
+                crate::i18n::t_str(crate::i18n::Msg::NewConnection).to_string()
             } else {
                 n
             }

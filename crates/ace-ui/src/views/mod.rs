@@ -37,6 +37,22 @@ impl MainViewTab {
         }
     }
 
+    pub fn localized_label(self) -> gpui_kit::SharedString {
+        use crate::i18n::{t, Msg};
+        t(match self {
+            Self::Structure => Msg::TabStructure,
+            Self::Content => Msg::TabContent,
+            Self::Relations => Msg::TabRelations,
+            Self::Triggers => Msg::TabTriggers,
+            Self::TableInfo => Msg::TabTableInfo,
+            Self::CustomQuery => Msg::TabQuery,
+        })
+    }
+
+    pub fn stable_id(self) -> &'static str {
+        self.label()
+    }
+
     pub fn all() -> &'static [MainViewTab] {
         &[
             Self::Structure,
