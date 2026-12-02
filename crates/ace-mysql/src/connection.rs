@@ -22,6 +22,9 @@ pub struct MysqlConnection {
     pool: Pool,
     dialect: Arc<dyn Dialect>,
     session: Mutex<Option<Conn>>,
+    /// Last successfully selected schema. Applied to overflow pool
+    /// checkouts because `USE` only sticks on the connection that ran it.
+    current_database: std::sync::Mutex<Option<String>>,
 }
 
 impl MysqlConnection {
@@ -33,42 +36,74 @@ impl MysqlConnection {
             .await
             .map_err(|e| AceError::Connection(e.to_string()))?;
 
-        if let Some(tz) = info.timezone.mysql_set_value() {
-            let _ = conn
-                .query_drop(format!("SET time_zone = '{}'", tz.replace('\'', "''")))
-                .await;
-        }
-        if let Some(db) = &info.database {
-            if !db.is_empty() {
-                conn.query_drop(format!("USE `{}`", db.replace('`', "``")))
-                    .await
-                    .map_err(|e| AceError::Connection(e.to_string()))?;
-            }
-        }
-
-        Ok(Self {
+        let current_database = info.database.clone().filter(|s| !s.trim().is_empty());
+        let this = Self {
             id: Uuid::new_v4(),
             info: info.clone(),
             pool,
             dialect: Arc::new(MysqlDialect),
-            session: Mutex::new(Some(conn)),
-        })
+            session: Mutex::new(None),
+            current_database: std::sync::Mutex::new(current_database),
+        };
+        this.apply_session_settings(&mut conn).await?;
+        *this.session.lock().await = Some(conn);
+        Ok(this)
+    }
+
+    fn remembered_database(&self) -> Option<String> {
+        self.current_database
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+    }
+
+    fn remember_database(&self, name: &str) {
+        *self
+            .current_database
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(name.to_string());
+    }
+
+    async fn apply_session_settings(&self, conn: &mut Conn) -> AceResult<()> {
+        if let Some(tz) = self.info.timezone.mysql_set_value() {
+            let _ = conn
+                .query_drop(format!("SET time_zone = '{}'", tz.replace('\'', "''")))
+                .await;
+        }
+        if let Some(db) = checkout_database_to_apply(self.remembered_database().as_deref(), false) {
+            conn.query_drop(use_database_sql(&db))
+                .await
+                .map_err(|e| AceError::Connection(e.to_string()))?;
+        }
+        Ok(())
     }
 
     async fn take_conn(&self) -> AceResult<Conn> {
-        let mut guard = self.session.lock().await;
-        if let Some(conn) = guard.take() {
-            return Ok(conn);
+        {
+            let mut guard = self.session.lock().await;
+            if let Some(conn) = guard.take() {
+                return Ok(conn);
+            }
         }
-        self.pool
+        // Session is busy (e.g. a previous query still running). A raw pool
+        // connection does not inherit a later UI `USE`, which surfaces as
+        // MySQL 1046 / "No database selected".
+        let mut conn = self
+            .pool
             .get_conn()
             .await
-            .map_err(|e| AceError::Connection(e.to_string()))
+            .map_err(|e| AceError::Connection(e.to_string()))?;
+        self.apply_session_settings(&mut conn).await?;
+        Ok(conn)
     }
 
     async fn put_conn(&self, conn: Conn) {
         let mut guard = self.session.lock().await;
-        *guard = Some(conn);
+        if restore_session(&mut *guard, conn).is_some() {
+            // Overflow checkout: drop it back to the pool rather than evicting
+            // the primary session, which may already have a newer `USE`.
+        }
     }
 }
 
@@ -101,7 +136,12 @@ fn build_opts(info: &ConnectionInfo) -> AceResult<Opts> {
 
     if info.ssl.enabled {
         let mut ssl = mysql_async::SslOpts::default();
-        if let Some(ca) = info.ssl.ca_cert_path.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Some(ca) = info
+            .ssl
+            .ca_cert_path
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
             let expanded = expand_tilde(ca);
             ssl = ssl.with_root_certs(vec![std::path::PathBuf::from(expanded).into()]);
         }
@@ -123,6 +163,37 @@ fn expand_tilde(path: &str) -> String {
         }
     }
     path.to_string()
+}
+
+fn quote_ident(name: &str) -> String {
+    format!("`{}`", name.replace('`', "``"))
+}
+
+fn use_database_sql(name: &str) -> String {
+    format!("USE {}", quote_ident(name))
+}
+
+/// `USE` is only required for a freshly checked-out pool connection.
+/// Re-applying it to the existing session would undo an in-script `USE`.
+fn checkout_database_to_apply(current: Option<&str>, has_session: bool) -> Option<String> {
+    if has_session {
+        return None;
+    }
+    current
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+}
+
+/// Keep the first restored session connection. Returns the overflow value so
+/// the caller can drop it back to the pool.
+fn restore_session<T>(slot: &mut Option<T>, conn: T) -> Option<T> {
+    if slot.is_some() {
+        Some(conn)
+    } else {
+        *slot = Some(conn);
+        None
+    }
 }
 
 #[async_trait]
@@ -160,7 +231,8 @@ impl Connection for MysqlConnection {
 
     async fn server_info(&self) -> AceResult<ServerInfo> {
         let mut conn = self.take_conn().await?;
-        let result = meta_queries::fetch_server_info(&mut conn, &self.info.host, self.info.port).await;
+        let result =
+            meta_queries::fetch_server_info(&mut conn, &self.info.host, self.info.port).await;
         self.put_conn(conn).await;
         result
     }
@@ -173,13 +245,16 @@ impl Connection for MysqlConnection {
     }
 
     async fn use_database(&self, name: &str) -> AceResult<()> {
-        let sql = format!("USE `{}`", name.replace('`', "``"));
+        let sql = use_database_sql(name);
         let mut conn = self.take_conn().await?;
         let result = conn
-            .query_drop(sql)
+            .query_drop(&sql)
             .await
             .map_err(|e| AceError::Query(e.to_string()));
         self.put_conn(conn).await;
+        if result.is_ok() {
+            self.remember_database(name);
+        }
         result
     }
 
@@ -406,5 +481,47 @@ impl Connection for MysqlConnection {
         .await;
         self.put_conn(conn).await;
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn use_database_sql_quotes_identifiers() {
+        assert_eq!(use_database_sql("cr-0908"), "USE `cr-0908`");
+        assert_eq!(use_database_sql("a`b"), "USE `a``b`");
+    }
+
+    #[test]
+    fn pool_checkout_applies_remembered_database() {
+        assert_eq!(
+            checkout_database_to_apply(Some("cr-0908"), false).as_deref(),
+            Some("cr-0908")
+        );
+        assert_eq!(
+            checkout_database_to_apply(Some("  cr-0908  "), false).as_deref(),
+            Some("cr-0908")
+        );
+        assert_eq!(checkout_database_to_apply(Some(""), false), None);
+        assert_eq!(checkout_database_to_apply(Some("   "), false), None);
+        assert_eq!(checkout_database_to_apply(None, false), None);
+    }
+
+    #[test]
+    fn existing_session_does_not_reapply_use() {
+        // A script may have run `USE otherdb` on the session connection.
+        // Re-selecting the UI database on every take would undo that.
+        assert_eq!(checkout_database_to_apply(Some("cr-0908"), true), None);
+    }
+
+    #[test]
+    fn restore_session_does_not_evict_primary() {
+        let mut slot = None;
+        assert!(restore_session(&mut slot, 1).is_none());
+        assert_eq!(slot, Some(1));
+        assert_eq!(restore_session(&mut slot, 2), Some(2));
+        assert_eq!(slot, Some(1));
     }
 }
