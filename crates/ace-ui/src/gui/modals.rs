@@ -1545,12 +1545,16 @@ impl AceApp {
             }
         };
 
-        // Backdrop + centered modal
+        // Backdrop + centered modal.
+        // Occlude so wheel events cannot reach scrollers behind the overlay
+        // (DataTable's ScrollableMask handles the wheel in the capture phase
+        // and would otherwise scroll the main list instead of the dialog).
         Some(
             div()
                 .id("modal-backdrop")
                 .absolute()
                 .inset_0()
+                .occlude()
                 .bg(rgba(0x00000066))
                 .flex()
                 .items_center()
