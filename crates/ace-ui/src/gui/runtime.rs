@@ -590,7 +590,10 @@ pub async fn fetch_structure(
     table: &str,
 ) -> AceResult<(TableMeta, Vec<TriggerMeta>)> {
     let meta = conn.table_meta(database, table).await?;
-    let triggers = conn.list_triggers(database, table).await.unwrap_or_default();
+    let triggers = conn
+        .list_triggers(database, table)
+        .await
+        .unwrap_or_default();
     Ok((meta, triggers))
 }
 
@@ -757,15 +760,13 @@ fn yn(v: bool) -> &'static str {
 
 pub struct MultiQueryOutput {
     pub results: Vec<QueryResult>,
+    pub statements: Vec<String>,
     pub total_affected: u64,
     pub total_duration_ms: u64,
     pub statement_count: usize,
 }
 
-pub async fn run_sql_multi(
-    conn: &Arc<dyn Connection>,
-    sql: &str,
-) -> AceResult<MultiQueryOutput> {
+pub async fn run_sql_multi(conn: &Arc<dyn Connection>, sql: &str) -> AceResult<MultiQueryOutput> {
     let statements: Vec<String> = ace_sql::split_statements(sql)
         .into_iter()
         .map(|s| s.sql)
@@ -774,6 +775,7 @@ pub async fn run_sql_multi(
     if statements.is_empty() {
         return Ok(MultiQueryOutput {
             results: Vec::new(),
+            statements: Vec::new(),
             total_affected: 0,
             total_duration_ms: 0,
             statement_count: 0,
@@ -794,6 +796,7 @@ pub async fn run_sql_multi(
     let total_duration_ms = results.iter().map(|r| r.duration_ms).sum();
     Ok(MultiQueryOutput {
         results,
+        statements,
         total_affected,
         total_duration_ms,
         statement_count: count,

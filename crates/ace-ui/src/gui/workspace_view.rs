@@ -1830,8 +1830,8 @@ impl AceApp {
                                 .when(!is_act, |b| {
                                     b.text_color(p.text_muted).hover(|h| h.bg(p.hover_bg))
                                 })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.select_query_result_set(i, cx);
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.select_query_result_set(i, window, cx);
                                 }))
                                 .child(format!("Result {} ({rows_n})", i + 1))
                         })),

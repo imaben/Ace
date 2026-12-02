@@ -1,7 +1,7 @@
 //! Strongly-typed GUI state models for Ace (Sequel Ace multi-tab architecture).
 
 use crate::gui::console::ConsoleLog;
-use crate::gui::data_grid::AceGridDelegate;
+use crate::gui::data_grid::{AceGridDelegate, GridCell};
 use crate::gui::sql_complete::SchemaCatalog;
 use crate::views::MainViewTab;
 use ace_core::{ConnectionInfo, ConnectionMethod, EngineKind, TimeZoneMode};
@@ -155,12 +155,17 @@ pub struct WorkspaceSession {
     // Query view
     pub query_editor: Entity<EditorState>,
     pub query_results: Vec<QueryResult>,
+    pub query_source_sqls: Vec<String>,
     pub active_result_idx: usize,
     pub query_result_table: Entity<TableState<AceGridDelegate>>,
     pub query_message: String,
     pub query_error: Option<String>,
     pub query_drawer: QueryDrawerTab,
     pub query_drawer_open: bool,
+    pub query_cell_edit_input: Entity<InputState>,
+    pub query_edit: Option<QueryCellEdit>,
+    pub query_edit_meta: Option<TableMeta>,
+    pub query_edit_ignore_blur: bool,
 
     // General status & scoped loading tracker
     pub status: String,
@@ -307,7 +312,22 @@ pub enum ServerToolsTab {
     ServerInfo,
 }
 
+/// In-progress in-place edit of a Query-tab result cell.
 #[derive(Debug, Clone)]
+pub struct QueryCellEdit {
+    pub row: usize,
+    pub col: usize,
+    pub original: GridCell,
+}
+
+/// Draft values waiting to be turned into a confirmation dialog.
+#[derive(Clone)]
+pub struct PendingQueryUpdate {
+    pub edit: QueryCellEdit,
+    pub new_val: String,
+    pub set_null: bool,
+}
+
 pub enum ConfirmAction {
     DeleteFavorite(Uuid),
     DropDatabase(String),
@@ -326,6 +346,17 @@ pub enum ModalState {
         message: String,
         confirm_label: String,
         action: ConfirmAction,
+    },
+    ConfirmQueryUpdate {
+        sql: String,
+        row: usize,
+        col: usize,
+        new_cell: GridCell,
+        original: GridCell,
+    },
+    Notice {
+        title: String,
+        message: String,
     },
     FieldEditor {
         row: usize,

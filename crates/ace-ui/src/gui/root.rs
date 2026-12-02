@@ -14,8 +14,8 @@ use crate::gui::sql_complete::{ColumnHint, SchemaCatalog, SqlCompletionProvider}
 use crate::gui::sql_highlight::sql_highlighter_factory;
 use crate::gui::state::{
     filter_op_by_label, sorted_variables, ConfirmAction, ConnectionDraft, ConnectionFormInputs,
-    LoadingScope, LoadingTracker, ModalState, QueryDrawerTab, ServerToolsTab, WorkspaceSession,
-    WorkspaceTab, DEFAULT_PAGE_SIZE, FILTER_OPS,
+    LoadingScope, LoadingTracker, ModalState, PendingQueryUpdate, QueryCellEdit, QueryDrawerTab,
+    ServerToolsTab, WorkspaceSession, WorkspaceTab, DEFAULT_PAGE_SIZE, FILTER_OPS,
 };
 use crate::gui::theme::{apply_theme, Palette};
 use crate::views::MainViewTab;
@@ -23,9 +23,12 @@ use ace_core::{
     validate_connection, AceResult, ConnectionInfo, ConnectionMethod, EngineKind, FavoriteNode,
     FavoritesTree, SshOptions, SslOptions, TimeZoneMode, VaultOptions,
 };
-use ace_driver::meta::{ColumnMeta, TableMeta, TriggerMeta};
+use ace_driver::meta::{ColumnMeta, ObjectKind, TableMeta, TriggerMeta};
 use ace_io::ExportFormat;
-use ace_sql::{FilterNode, FilterOp};
+use ace_sql::{
+    build_query_result_update, value_from_edited_text, FilterNode, FilterOp, QueryUpdateError,
+    QueryUpdateRequest,
+};
 use ace_store::{
     delete_password, export_favorites_plist, import_favorites_plist, load_favorites, load_password,
     save_favorites, save_password, HistoryEntry, HistoryStore, QueryFavorite,
@@ -173,11 +176,13 @@ fn create_draft(
 
     // Live filter favorites & live tab title updates
     for live_in in [&inputs.favorites_search, &inputs.name] {
-        subs.push(cx.subscribe_in(live_in, window, |_this, _, ev: &InputEvent, _w, cx| {
-            if matches!(ev, InputEvent::Change) {
-                cx.notify();
-            }
-        }));
+        subs.push(
+            cx.subscribe_in(live_in, window, |_this, _, ev: &InputEvent, _w, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+        );
     }
 
     // Enter in connection fields triggers Connect immediately (Sequel Ace UX)
@@ -189,15 +194,13 @@ fn create_draft(
         &inputs.port,
         &inputs.socket,
     ] {
-        subs.push(cx.subscribe_in(
-            submit_in,
-            window,
-            |this, _, ev: &InputEvent, window, cx| {
+        subs.push(
+            cx.subscribe_in(submit_in, window, |this, _, ev: &InputEvent, window, cx| {
                 if matches!(ev, InputEvent::PressEnter { .. }) {
                     this.connect_active_tab(window, cx);
                 }
-            },
-        ));
+            }),
+        );
     }
 
     ConnectionDraft {
@@ -444,9 +447,7 @@ impl AceApp {
             let ssh_pwd = read_input_val(&d.inputs.ssh_password, cx);
             info.ssh = Some(SshOptions {
                 host: read_input_val(&d.inputs.ssh_host, cx),
-                port: read_input_val(&d.inputs.ssh_port, cx)
-                    .parse()
-                    .unwrap_or(22),
+                port: read_input_val(&d.inputs.ssh_port, cx).parse().unwrap_or(22),
                 user: read_input_val(&d.inputs.ssh_user, cx),
                 password: if ssh_pwd.is_empty() {
                     None
@@ -624,7 +625,12 @@ impl AceApp {
         );
         set_input_val(&user_in, info.user.clone(), window, cx);
         set_input_val(&pwd_in, resolved_pwd.unwrap_or_default(), window, cx);
-        set_input_val(&db_in, info.database.clone().unwrap_or_default(), window, cx);
+        set_input_val(
+            &db_in,
+            info.database.clone().unwrap_or_default(),
+            window,
+            cx,
+        );
         set_input_val(
             &sock_in,
             info.socket_path.clone().unwrap_or_default(),
@@ -852,7 +858,9 @@ impl AceApp {
         if let Some(id) = target {
             self.modal = Some(ModalState::Confirm {
                 title: "Delete Favorite".into(),
-                message: "Remove the selected favorite (or group) from your list? This cannot be undone.".into(),
+                message:
+                    "Remove the selected favorite (or group) from your list? This cannot be undone."
+                        .into(),
                 confirm_label: "Delete".into(),
                 action: ConfirmAction::DeleteFavorite(id),
             });
@@ -965,7 +973,9 @@ impl AceApp {
                 if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == tab_id) {
                     tab.draft.testing = false;
                     match res {
-                        Ok(msg) => tab.draft.test_status = Some((true, format!("Connected — {msg}"))),
+                        Ok(msg) => {
+                            tab.draft.test_status = Some((true, format!("Connected — {msg}")))
+                        }
                         Err(e) => tab.draft.test_status = Some((false, e.to_string())),
                     }
                 }
@@ -1011,7 +1021,9 @@ impl AceApp {
                         // Persist updated password if connecting via an existing saved favorite
                         if let Some(tab) = this.tabs.iter().find(|t| t.id == tab_id) {
                             if let Some(fav_id) = tab.draft.selected_favorite {
-                                if let Some(pwd) = info.password.as_deref().filter(|s| !s.is_empty()) {
+                                if let Some(pwd) =
+                                    info.password.as_deref().filter(|s| !s.is_empty())
+                                {
                                     let _ = save_password(&fav_id.to_string(), pwd);
                                 }
                                 if let Some(spwd) = info
@@ -1131,6 +1143,22 @@ impl AceApp {
             },
         );
         self._subscriptions.push(cell_enter_sub);
+
+        let query_cell_edit_input = new_input(window, cx, "", "Edit cell…", false);
+        let query_cell_edit_sub = cx.subscribe_in(
+            &query_cell_edit_input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => {
+                    this.commit_query_cell_edit(false, window, cx);
+                }
+                InputEvent::Blur => {
+                    this.commit_query_cell_edit(false, window, cx);
+                }
+                _ => {}
+            },
+        );
+        self._subscriptions.push(query_cell_edit_sub);
 
         let weak_self = cx.entity().downgrade();
         let on_sort: crate::gui::data_grid::SortHandler = Rc::new(move |col, sort, window, cx| {
@@ -1268,15 +1296,9 @@ impl AceApp {
         let qres_sub = cx.subscribe_in(
             &query_result_table,
             window,
-            move |this, table_ent, ev: &TableEvent, _window, cx| {
+            move |this, _, ev: &TableEvent, window, cx| {
                 if let TableEvent::DoubleClickedCell(r, c) = ev {
-                    if let Some(cell) = table_ent.read(cx).delegate().cell(*r, *c) {
-                        cx.write_to_clipboard(ClipboardItem::new_string(cell.display.clone()));
-                        if let Some(s) = this.session_by_tab_mut(tab_id) {
-                            s.status = "Copied result cell to clipboard".into();
-                        }
-                        cx.notify();
-                    }
+                    this.begin_query_cell_edit(*r, *c, window, cx);
                 }
             },
         );
@@ -1308,7 +1330,8 @@ impl AceApp {
             let tbl_names: Vec<String> = bundle.objects.iter().map(|o| o.name.clone()).collect();
             let catalog_bg = schema_catalog.clone();
             tokio_rt().spawn(async move {
-                let cols = fetch_database_columns(&raw_conn, engine, &db_for_cols, &tbl_names).await;
+                let cols =
+                    fetch_database_columns(&raw_conn, engine, &db_for_cols, &tbl_names).await;
                 catalog_bg.set_all_columns(cols);
             });
         }
@@ -1324,14 +1347,21 @@ impl AceApp {
                     mod_shortcut("Shift+R"),
                 ));
             ed.set_highlighter_factory(sql_highlighter_factory(), cx);
-            ed.lsp_mut().completion_provider = Some(Rc::new(SqlCompletionProvider::new(provider_catalog)));
+            ed.lsp_mut().completion_provider =
+                Some(Rc::new(SqlCompletionProvider::new(provider_catalog)));
             ed
         });
         let qed_sub = cx.subscribe_in(
             &query_editor,
             window,
             |this, _, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { secondary: true, .. }) {
+                if matches!(
+                    ev,
+                    InputEvent::PressEnter {
+                        secondary: true,
+                        ..
+                    }
+                ) {
                     this.run_custom_query(true, window, cx);
                 }
             },
@@ -1381,12 +1411,17 @@ impl AceApp {
             table_comment_input: new_input(window, cx, "", "Table comment", false),
             query_editor,
             query_results: Vec::new(),
+            query_source_sqls: Vec::new(),
             active_result_idx: 0,
             query_result_table,
             query_message: String::new(),
             query_error: None,
             query_drawer: QueryDrawerTab::History,
             query_drawer_open: false,
+            query_cell_edit_input,
+            query_edit: None,
+            query_edit_meta: None,
+            query_edit_ignore_blur: false,
             status: bundle.status,
             loading: LoadingTracker::default(),
             table_load_seq: 0,
@@ -1445,7 +1480,9 @@ impl AceApp {
             return;
         };
         let conn = session.conn.clone();
-        session.loading.begin(LoadingScope::Objects, format!("Loading `{database}`…"));
+        session
+            .loading
+            .begin(LoadingScope::Objects, format!("Loading `{database}`…"));
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1516,7 +1553,9 @@ impl AceApp {
         };
         let conn = session.conn.clone();
         let current_db = session.current_db.clone();
-        session.loading.begin(LoadingScope::Objects, "Refreshing databases…");
+        session
+            .loading
+            .begin(LoadingScope::Objects, "Refreshing databases…");
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1556,7 +1595,8 @@ impl AceApp {
 
                             s.databases = dbs.clone();
                             s.objects = objs;
-                            let items: Vec<SharedString> = dbs.into_iter().map(Into::into).collect();
+                            let items: Vec<SharedString> =
+                                dbs.into_iter().map(Into::into).collect();
                             let sel = s
                                 .databases
                                 .iter()
@@ -1592,7 +1632,9 @@ impl AceApp {
         }
         let conn = session.conn.clone();
         let db = session.current_db.clone();
-        session.loading.begin(LoadingScope::Objects, "Refreshing tables…");
+        session
+            .loading
+            .begin(LoadingScope::Objects, "Refreshing tables…");
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1711,8 +1753,7 @@ impl AceApp {
                             s.content_columns = page.columns.clone();
                             s.row_count = page.total_count;
                             s.content_raw = Some(page.raw_result);
-                            let mut filter_items: Vec<SharedString> =
-                                vec!["Custom WHERE".into()];
+                            let mut filter_items: Vec<SharedString> = vec!["Custom WHERE".into()];
                             filter_items.extend(page.columns.iter().cloned().map(Into::into));
                             s.filter_col_select.update(cx, |sel, cx| {
                                 sel.set_items(SearchableVec::new(filter_items), window, cx);
@@ -1720,7 +1761,8 @@ impl AceApp {
                             });
                             s.content_table.update(cx, |t, cx| {
                                 t.clear_selection(cx);
-                                t.delegate_mut().set_data(page.columns, page.cells, None, false);
+                                t.delegate_mut()
+                                    .set_data(page.columns, page.cells, None, false);
                                 t.refresh(cx);
                             });
                             s.status = format!(
@@ -1998,7 +2040,13 @@ impl AceApp {
                 .read(cx)
                 .delegate()
                 .cell(row, col)
-                .map(|c| if c.is_null { String::new() } else { c.display.clone() })
+                .map(|c| {
+                    if c.is_null {
+                        String::new()
+                    } else {
+                        c.display.clone()
+                    }
+                })
                 .unwrap_or_default();
             (s.cell_edit_input.clone(), val)
         };
@@ -2222,8 +2270,7 @@ impl AceApp {
             return;
         };
         let (_, all) = Self::row_keys(s, row, cx);
-        if let Ok(sql) =
-            ace_sql::build_insert_typed(&s.conn.dialect(), &s.current_db, &table, &all)
+        if let Ok(sql) = ace_sql::build_insert_typed(&s.conn.dialect(), &s.current_db, &table, &all)
         {
             cx.write_to_clipboard(ClipboardItem::new_string(format!("{sql};")));
             self.set_session_status("Copied INSERT statement", cx);
@@ -2305,18 +2352,14 @@ impl AceApp {
             })
             .collect();
 
-        let sql = match ace_sql::build_insert_typed(
-            &s.conn.dialect(),
-            &s.current_db,
-            &table,
-            &entries,
-        ) {
-            Ok(sql) => sql,
-            Err(e) => {
-                self.set_session_status(e, cx);
-                return;
-            }
-        };
+        let sql =
+            match ace_sql::build_insert_typed(&s.conn.dialect(), &s.current_db, &table, &entries) {
+                Ok(sql) => sql,
+                Err(e) => {
+                    self.set_session_status(e, cx);
+                    return;
+                }
+            };
         self.exec_and_reload_content(sql, "Row inserted", window, cx);
     }
 
@@ -2421,7 +2464,13 @@ impl AceApp {
         self.modal = Some(ModalState::AddDatabase {
             name: new_input(window, cx, "", "new_database", false),
             charset: new_input(window, cx, "utf8mb4", "utf8mb4", false),
-            collation: new_input(window, cx, "utf8mb4_unicode_ci", "utf8mb4_unicode_ci", false),
+            collation: new_input(
+                window,
+                cx,
+                "utf8mb4_unicode_ci",
+                "utf8mb4_unicode_ci",
+                false,
+            ),
         });
         cx.notify();
     }
@@ -2664,7 +2713,13 @@ impl AceApp {
             table,
             editing_old_name: None,
             name: new_input(window, cx, "", "column_name", false),
-            data_type: new_input(window, cx, "VARCHAR(255)", "VARCHAR(255) / INT / TEXT", false),
+            data_type: new_input(
+                window,
+                cx,
+                "VARCHAR(255)",
+                "VARCHAR(255) / INT / TEXT",
+                false,
+            ),
             nullable: true,
             auto_increment: false,
             default_val: new_input(window, cx, "", "Optional default", false),
@@ -2703,8 +2758,20 @@ impl AceApp {
             data_type: new_input(window, cx, col.full_type, "VARCHAR(255)", false),
             nullable: col.nullable,
             auto_increment: col.auto_increment,
-            default_val: new_input(window, cx, col.default.unwrap_or_default(), "Optional", false),
-            comment: new_input(window, cx, col.comment.unwrap_or_default(), "Optional", false),
+            default_val: new_input(
+                window,
+                cx,
+                col.default.unwrap_or_default(),
+                "Optional",
+                false,
+            ),
+            comment: new_input(
+                window,
+                cx,
+                col.comment.unwrap_or_default(),
+                "Optional",
+                false,
+            ),
         });
         cx.notify();
     }
@@ -2890,8 +2957,20 @@ impl AceApp {
             column: new_input(window, cx, "", "user_id", false),
             ref_table: new_input(window, cx, "", "users", false),
             ref_column: new_input(window, cx, "id", "id", false),
-            on_update: new_input(window, cx, "RESTRICT", "RESTRICT / CASCADE / SET NULL", false),
-            on_delete: new_input(window, cx, "RESTRICT", "RESTRICT / CASCADE / SET NULL", false),
+            on_update: new_input(
+                window,
+                cx,
+                "RESTRICT",
+                "RESTRICT / CASCADE / SET NULL",
+                false,
+            ),
+            on_delete: new_input(
+                window,
+                cx,
+                "RESTRICT",
+                "RESTRICT / CASCADE / SET NULL",
+                false,
+            ),
         });
         cx.notify();
     }
@@ -2915,8 +2994,16 @@ impl AceApp {
         let rcol_raw = read_input_val(&ref_column, cx);
         let upd = read_input_val(&on_update, cx);
         let del = read_input_val(&on_delete, cx);
-        let cols: Vec<&str> = col_raw.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
-        let rcols: Vec<&str> = rcol_raw.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        let cols: Vec<&str> = col_raw
+            .split(',')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let rcols: Vec<&str> = rcol_raw
+            .split(',')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
         if cname.is_empty() || cols.is_empty() || rtbl.is_empty() || rcols.is_empty() {
             return;
         }
@@ -2930,8 +3017,16 @@ impl AceApp {
             &cols,
             &rtbl,
             &rcols,
-            if upd.trim().is_empty() { "RESTRICT" } else { upd.trim() },
-            if del.trim().is_empty() { "RESTRICT" } else { del.trim() },
+            if upd.trim().is_empty() {
+                "RESTRICT"
+            } else {
+                upd.trim()
+            },
+            if del.trim().is_empty() {
+                "RESTRICT"
+            } else {
+                del.trim()
+            },
         );
         self.exec_ddl_and_reload_table(sql, "Foreign key added", window, cx);
     }
@@ -3073,7 +3168,8 @@ impl AceApp {
             return;
         };
         let conn = s.conn.clone();
-        s.loading.begin(LoadingScope::Structure, "Applying schema change…");
+        s.loading
+            .begin(LoadingScope::Structure, "Applying schema change…");
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -3102,6 +3198,15 @@ impl AceApp {
     // ─── Confirm Modal Executor ─────────────────────────────────────────────
 
     pub(crate) fn execute_confirm_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.modal, Some(ModalState::ConfirmQueryUpdate { .. })) {
+            self.execute_query_cell_update(window, cx);
+            return;
+        }
+        if matches!(self.modal, Some(ModalState::Notice { .. })) {
+            self.modal = None;
+            cx.notify();
+            return;
+        }
         let Some(ModalState::Confirm { action, .. }) = self.modal.take() else {
             return;
         };
@@ -3232,8 +3337,13 @@ impl AceApp {
                     return;
                 };
                 let (pks, all) = Self::row_keys(s, row_ix, cx);
-                match ace_sql::build_delete_row(&s.conn.dialect(), &s.current_db, &table, &pks, &all)
-                {
+                match ace_sql::build_delete_row(
+                    &s.conn.dialect(),
+                    &s.current_db,
+                    &table,
+                    &pks,
+                    &all,
+                ) {
                     Ok(sql) => self.exec_and_reload_content(sql, "Row deleted", window, cx),
                     Err(e) => self.set_session_status(e, cx),
                 }
@@ -3242,6 +3352,12 @@ impl AceApp {
     }
 
     pub(crate) fn close_modal(&mut self, cx: &mut Context<Self>) {
+        if let Some(ModalState::ConfirmQueryUpdate {
+            row, col, original, ..
+        }) = self.modal.take()
+        {
+            self.restore_query_cell(row, col, original, cx);
+        }
         self.modal = None;
         cx.notify();
     }
@@ -3293,7 +3409,7 @@ impl AceApp {
                 .await
                 .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
 
-            this.update_in(cx, |this, _window, cx| {
+            this.update_in(cx, |this, window, cx| {
                 if let Some(s) = this.session_by_tab_mut(tab_id) {
                     s.loading.end(LoadingScope::Query);
                     match res {
@@ -3301,18 +3417,32 @@ impl AceApp {
                             let ms = out.total_duration_ms;
                             let affected = out.total_affected;
                             let count = out.statement_count;
-                            let non_empty_sets: Vec<_> = out
-                                .results
-                                .into_iter()
-                                .filter(|r| !r.columns.is_empty())
-                                .collect();
+                            let mut non_empty_sets = Vec::new();
+                            let mut source_sqls = Vec::new();
+                            for (i, result) in out.results.into_iter().enumerate() {
+                                if result.columns.is_empty() {
+                                    continue;
+                                }
+                                let sql = out
+                                    .statements
+                                    .get(i)
+                                    .cloned()
+                                    .unwrap_or_else(|| sql_history.clone());
+                                source_sqls.push(sql);
+                                non_empty_sets.push(result);
+                            }
                             s.query_error = None;
                             s.active_result_idx = 0;
+                            s.query_source_sqls = source_sqls;
+                            s.query_edit = None;
+                            s.query_edit_meta = None;
+                            s.query_edit_ignore_blur = true;
                             if let Some(first) = non_empty_sets.first() {
                                 let (cols, cells) = query_result_to_cells(first);
                                 let rows_n = cells.len();
                                 s.query_result_table.update(cx, |t, cx| {
                                     t.clear_selection(cx);
+                                    t.delegate_mut().clear_editing();
                                     t.delegate_mut().set_data(cols, cells, None, false);
                                     t.refresh(cx);
                                 });
@@ -3334,6 +3464,7 @@ impl AceApp {
                                 );
                             }
                             s.query_results = non_empty_sets;
+                            this.prefetch_query_edit_meta(tab_id, window, cx);
 
                             if let Ok(store) = HistoryStore::open() {
                                 let _ = store.add_history(
@@ -3351,6 +3482,9 @@ impl AceApp {
                             s.query_error = Some(err_s.clone());
                             s.query_message = "Query failed".into();
                             s.query_results.clear();
+                            s.query_source_sqls.clear();
+                            s.query_edit = None;
+                            s.query_edit_meta = None;
                             if let Ok(store) = HistoryStore::open() {
                                 let _ = store.add_history(
                                     Some(&session_id),
@@ -3371,19 +3505,529 @@ impl AceApp {
         .detach();
     }
 
-    pub(crate) fn select_query_result_set(&mut self, idx: usize, cx: &mut Context<Self>) {
+    fn current_query_source_sql(session: &WorkspaceSession) -> Option<String> {
+        session
+            .query_source_sqls
+            .get(session.active_result_idx)
+            .cloned()
+            .filter(|s| !s.trim().is_empty())
+    }
+
+    fn query_edit_table_meta<'a>(
+        session: &'a WorkspaceSession,
+        database: &str,
+        table: &str,
+    ) -> Option<&'a TableMeta> {
+        if let Some(meta) = session.query_edit_meta.as_ref() {
+            if meta.name == table
+                && (meta.database == database || database.is_empty() || meta.database.is_empty())
+            {
+                return Some(meta);
+            }
+        }
+        if session.selected_table.as_deref() == Some(table) {
+            if let Some(meta) = session.table_meta.as_ref() {
+                if meta.name == table {
+                    return Some(meta);
+                }
+            }
+        }
+        None
+    }
+
+    fn object_is_view(session: &WorkspaceSession, table: &str) -> bool {
+        session
+            .objects
+            .iter()
+            .any(|o| o.name == table && o.kind == ObjectKind::View)
+    }
+
+    fn focus_input(entity: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) {
+        entity.update(cx, |state, cx| {
+            state.focus(window, cx);
+            state.select_all(window, cx);
+        });
+    }
+
+    fn exit_query_cell_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.active_tab_mut().session.as_mut() else {
+            return;
+        };
+        s.query_edit = None;
+        s.query_edit_ignore_blur = true;
+        s.query_result_table.update(cx, |t, cx| {
+            t.delegate_mut().clear_editing();
+            t.refresh(cx);
+        });
+    }
+
+    fn restore_query_cell(
+        &mut self,
+        row: usize,
+        col: usize,
+        original: GridCell,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(s) = self.active_tab_mut().session.as_mut() {
+            s.query_result_table.update(cx, |t, cx| {
+                t.delegate_mut().set_cell(row, col, original);
+                t.delegate_mut().clear_editing();
+                t.refresh(cx);
+            });
+            s.query_edit = None;
+            s.query_edit_ignore_blur = true;
+        }
+    }
+
+    fn apply_query_cell_display(
+        &mut self,
+        row: usize,
+        col: usize,
+        cell: GridCell,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(s) = self.active_tab_mut().session.as_mut() {
+            s.query_result_table.update(cx, |t, cx| {
+                t.delegate_mut().set_cell(row, col, cell);
+                t.delegate_mut().clear_editing();
+                t.refresh(cx);
+            });
+        }
+    }
+
+    fn show_query_edit_notice(&mut self, title: &str, message: String, cx: &mut Context<Self>) {
+        if let Some(s) = self.active_tab_mut().session.as_mut() {
+            s.status = message.clone();
+        }
+        self.modal = Some(ModalState::Notice {
+            title: title.into(),
+            message,
+        });
+        cx.notify();
+    }
+
+    fn begin_query_cell_edit(
+        &mut self,
+        row: usize,
+        col: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.modal.is_some() {
+            return;
+        }
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        if let Some(edit) = s.query_edit.as_ref() {
+            if edit.row == row && edit.col == col {
+                return;
+            }
+        }
+        let Some(cell) = s
+            .query_result_table
+            .read(cx)
+            .delegate()
+            .cell(row, col)
+            .cloned()
+        else {
+            return;
+        };
+        let input = s.query_cell_edit_input.clone();
+        let edit_value = if cell.is_null {
+            String::new()
+        } else {
+            cell.display.clone()
+        };
+        set_input_val(&input, edit_value, window, cx);
+        if let Some(s) = self.active_tab_mut().session.as_mut() {
+            s.query_edit_ignore_blur = true;
+            s.query_edit = Some(QueryCellEdit {
+                row,
+                col,
+                original: cell,
+            });
+            let input_ent = s.query_cell_edit_input.clone();
+            s.query_result_table.update(cx, |t, cx| {
+                t.delegate_mut()
+                    .set_editing(Some((row, col)), Some(input_ent));
+                t.refresh(cx);
+            });
+        }
+        Self::focus_input(&input, window, cx);
+        if let Some(s) = self.active_tab_mut().session.as_mut() {
+            s.query_edit_ignore_blur = false;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_query_cell_edit(&mut self, cx: &mut Context<Self>) {
+        self.exit_query_cell_edit(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn commit_query_cell_edit(
+        &mut self,
+        cancelled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        if s.query_edit_ignore_blur {
+            return;
+        }
+        let Some(edit) = s.query_edit.clone() else {
+            return;
+        };
+        if cancelled {
+            self.exit_query_cell_edit(cx);
+            cx.notify();
+            return;
+        }
+
+        let new_val = read_input_val(&s.query_cell_edit_input, cx);
+        let original_text = if edit.original.is_null {
+            String::new()
+        } else {
+            edit.original.display.clone()
+        };
+        if new_val == original_text {
+            self.exit_query_cell_edit(cx);
+            cx.notify();
+            return;
+        }
+
+        if let Some(s) = self.active_tab_mut().session.as_mut() {
+            s.query_edit_ignore_blur = true;
+        }
+        self.try_prepare_query_update(
+            PendingQueryUpdate {
+                edit,
+                new_val,
+                set_null: false,
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn try_prepare_query_update(
+        &mut self,
+        pending: PendingQueryUpdate,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let edit = pending.edit.clone();
+        let new_val = pending.new_val.clone();
+        let set_null = pending.set_null;
+        let tab_id = self.active_tab().id;
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let Some(result) = s.query_results.get(s.active_result_idx).cloned() else {
+            self.exit_query_cell_edit(cx);
+            self.show_query_edit_notice(
+                "Cannot update cell",
+                "The query result is no longer available.".into(),
+                cx,
+            );
+            return;
+        };
+        let source_sql = Self::current_query_source_sql(s);
+        let dialect = s.conn.dialect();
+        let current_db = s.current_db.clone();
+        let table_guess = source_sql
+            .as_deref()
+            .and_then(|sql| ace_sql::updatable_select_table(sql).ok())
+            .map(|t| (t.database.unwrap_or_else(|| current_db.clone()), t.table));
+        let object_is_view = table_guess
+            .as_ref()
+            .map(|(_, table)| Self::object_is_view(s, table))
+            .unwrap_or(false);
+        let meta = table_guess
+            .as_ref()
+            .and_then(|(db, table)| Self::query_edit_table_meta(s, db, table).cloned());
+
+        let request = QueryUpdateRequest {
+            dialect: &dialect,
+            current_database: &current_db,
+            source_sql: source_sql.as_deref(),
+            result: &result,
+            row_index: edit.row,
+            col_index: edit.col,
+            new_value: &new_val,
+            set_null,
+            table_meta: meta.as_ref(),
+            object_is_view,
+        };
+
+        match build_query_result_update(request) {
+            Ok(plan) => {
+                let new_cell = if set_null {
+                    GridCell::from_value(&ace_core::Value::Null)
+                } else if let Some(original) =
+                    result.rows.get(edit.row).and_then(|r| r.get(edit.col))
+                {
+                    GridCell::from_value(&value_from_edited_text(original, &new_val, set_null))
+                } else {
+                    GridCell::text(new_val.clone())
+                };
+                self.prompt_query_update(edit, plan.sql, new_cell, cx);
+            }
+            Err(QueryUpdateError::NeedTableMeta { database, table }) => {
+                let db = if database.is_empty() {
+                    current_db.clone()
+                } else {
+                    database
+                };
+                self.fetch_meta_then_prepare(tab_id, db, table, pending, window, cx);
+            }
+            Err(err) => {
+                self.exit_query_cell_edit(cx);
+                self.show_query_edit_notice("Cannot update cell", err.to_string(), cx);
+            }
+        }
+    }
+
+    fn fetch_meta_then_prepare(
+        &mut self,
+        tab_id: Uuid,
+        database: String,
+        table: String,
+        pending: PendingQueryUpdate,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let conn = s.conn.clone();
+        let db = database.clone();
+        let tbl = table.clone();
+        self.set_session_status(format!("Loading structure for `{table}`…"), cx);
+        if let Some(s) = self.active_tab_mut().session.as_mut() {
+            s.loading
+                .begin(LoadingScope::Query, format!("Loading `{table}`…"));
+            s.query_edit_ignore_blur = true;
+        }
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let res = tokio_rt()
+                .spawn(async move { conn.table_meta(&db, &tbl).await })
+                .await
+                .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
+
+            this.update_in(cx, |this, window, cx| {
+                if let Some(s) = this.session_by_tab_mut(tab_id) {
+                    s.loading.end(LoadingScope::Query);
+                    match res {
+                        Ok(meta) => {
+                            s.query_edit_meta = Some(meta);
+                            s.query_edit_ignore_blur = false;
+                            this.try_prepare_query_update(pending, window, cx);
+                        }
+                        Err(e) => {
+                            this.exit_query_cell_edit(cx);
+                            this.show_query_edit_notice(
+                                "Cannot update cell",
+                                format!("Failed to load table metadata for `{table}`: {e}"),
+                                cx,
+                            );
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn prefetch_query_edit_meta(
+        &mut self,
+        tab_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.session_by_tab_mut(tab_id) else {
+            return;
+        };
+        let Some(sql) = Self::current_query_source_sql(s) else {
+            return;
+        };
+        let Ok(table_ref) = ace_sql::updatable_select_table(&sql) else {
+            return;
+        };
+        let database = table_ref
+            .database
+            .clone()
+            .filter(|d| !d.is_empty())
+            .unwrap_or_else(|| s.current_db.clone());
+        if Self::query_edit_table_meta(s, &database, &table_ref.table).is_some() {
+            return;
+        }
+        let conn = s.conn.clone();
+        let table = table_ref.table;
+        cx.spawn_in(window, async move |this, cx| {
+            let db = database.clone();
+            let tbl = table.clone();
+            let res = tokio_rt()
+                .spawn(async move { conn.table_meta(&db, &tbl).await })
+                .await
+                .ok()
+                .and_then(Result::ok);
+            this.update(cx, |this, cx| {
+                if let (Some(s), Some(meta)) = (this.session_by_tab_mut(tab_id), res) {
+                    if s.query_edit_meta
+                        .as_ref()
+                        .is_none_or(|existing| existing.name == meta.name)
+                    {
+                        s.query_edit_meta = Some(meta);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn execute_query_cell_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ModalState::ConfirmQueryUpdate {
+            sql,
+            row,
+            col,
+            new_cell,
+            original,
+        }) = self.modal.take()
+        else {
+            return;
+        };
+        let tab_id = self.active_tab().id;
+        let Some(s) = self.active_tab().session.as_ref() else {
+            self.restore_query_cell(row, col, original, cx);
+            return;
+        };
+        let result_idx = s.active_result_idx;
+        let conn = s.conn.clone();
+        let sql_clone = sql.clone();
+        if let Some(s) = self.active_tab_mut().session.as_mut() {
+            s.loading.begin(LoadingScope::Query, "Updating cell…");
+            s.status = "Updating cell…".into();
+        }
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let res = tokio_rt()
+                .spawn(async move { exec_single_sql(&conn, &sql_clone).await })
+                .await
+                .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
+
+            this.update_in(cx, |this, _window, cx| {
+                if let Some(s) = this.session_by_tab_mut(tab_id) {
+                    s.loading.end(LoadingScope::Query);
+                    match res {
+                        Ok(out) if out.affected_rows == 0 => {
+                            this.restore_query_cell(row, col, original, cx);
+                            if let Some(s) = this.session_by_tab_mut(tab_id) {
+                                s.status = "Update did not match any row; the cell was reverted.".into();
+                            }
+                            this.modal = Some(ModalState::Notice {
+                                title: "Update did not change any row".into(),
+                                message: "The UPDATE ran successfully but matched 0 rows. The cell was reverted to its original value.".into(),
+                            });
+                        }
+                        Ok(_) => {
+                            if let Some(s) = this.session_by_tab_mut(tab_id) {
+                                if let Some(result) = s.query_results.get_mut(result_idx) {
+                                    if let Some(value) = result
+                                        .rows
+                                        .get_mut(row)
+                                        .and_then(|r| r.get_mut(col))
+                                    {
+                                        let set_null = new_cell.is_null;
+                                        let text = if set_null {
+                                            String::new()
+                                        } else {
+                                            new_cell.display.clone()
+                                        };
+                                        *value = value_from_edited_text(value, &text, set_null);
+                                    }
+                                }
+                                s.query_result_table.update(cx, |t, cx| {
+                                    t.delegate_mut().set_cell(row, col, new_cell);
+                                    t.refresh(cx);
+                                });
+                                s.status = "Cell updated".into();
+                            }
+                        }
+                        Err(e) => {
+                            this.restore_query_cell(row, col, original, cx);
+                            this.modal = Some(ModalState::Notice {
+                                title: "Update failed".into(),
+                                message: e.to_string(),
+                            });
+                            if let Some(s) = this.session_by_tab_mut(tab_id) {
+                                s.status = format!("Update failed: {e}");
+                            }
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn prompt_query_update(
+        &mut self,
+        edit: QueryCellEdit,
+        sql: String,
+        new_cell: GridCell,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_query_cell_display(edit.row, edit.col, new_cell.clone(), cx);
+        if let Some(s) = self.active_tab_mut().session.as_mut() {
+            s.query_edit = None;
+            s.query_edit_ignore_blur = true;
+        }
+        self.modal = Some(ModalState::ConfirmQueryUpdate {
+            sql,
+            row: edit.row,
+            col: edit.col,
+            new_cell,
+            original: edit.original,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn select_query_result_set(
+        &mut self,
+        idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab_id = self.active_tab().id;
         let Some(s) = self.active_tab_mut().session.as_mut() else {
             return;
         };
         if let Some(res) = s.query_results.get(idx) {
             s.active_result_idx = idx;
+            s.query_edit = None;
+            s.query_edit_ignore_blur = true;
             let (cols, cells) = query_result_to_cells(res);
             s.query_result_table.update(cx, |t, cx| {
                 t.clear_selection(cx);
+                t.delegate_mut().clear_editing();
                 t.delegate_mut().set_data(cols, cells, None, false);
                 t.refresh(cx);
             });
         }
+        self.prefetch_query_edit_meta(tab_id, window, cx);
         cx.notify();
     }
 
@@ -3524,11 +4168,7 @@ impl AceApp {
             }
         } else if let Some(res) = s.content_raw.clone() {
             let tbl = s.selected_table.clone();
-            (
-                tbl.clone().unwrap_or_else(|| "Table".into()),
-                tbl,
-                res,
-            )
+            (tbl.clone().unwrap_or_else(|| "Table".into()), tbl, res)
         } else {
             self.set_session_status("Select a table or run a query first", cx);
             return;
@@ -3642,12 +4282,7 @@ impl AceApp {
             }
             _ => return,
         };
-        let Some(conn) = self
-            .active_tab()
-            .session
-            .as_ref()
-            .map(|s| s.conn.clone())
-        else {
+        let Some(conn) = self.active_tab().session.as_ref().map(|s| s.conn.clone()) else {
             return;
         };
         cx.notify();
@@ -3681,9 +4316,13 @@ impl AceApp {
 
     pub(crate) fn open_server_tools_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let proc_table = cx.new(|cx| {
-            TableState::new(AceGridDelegate::new("No active processes", false), window, cx)
-                .row_selectable(true)
-                .col_resizable(true)
+            TableState::new(
+                AceGridDelegate::new("No active processes", false),
+                window,
+                cx,
+            )
+            .row_selectable(true)
+            .col_resizable(true)
         });
         let proc_sub = cx.subscribe_in(
             &proc_table,
@@ -3703,9 +4342,13 @@ impl AceApp {
         self._subscriptions.push(proc_sub);
 
         let var_table = cx.new(|cx| {
-            TableState::new(AceGridDelegate::new("No server variables", false), window, cx)
-                .row_selectable(true)
-                .col_resizable(true)
+            TableState::new(
+                AceGridDelegate::new("No server variables", false),
+                window,
+                cx,
+            )
+            .row_selectable(true)
+            .col_resizable(true)
         });
         let user_table = cx.new(|cx| {
             TableState::new(AceGridDelegate::new("No users visible", false), window, cx)
@@ -3743,12 +4386,7 @@ impl AceApp {
     }
 
     pub(crate) fn refresh_server_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(conn) = self
-            .active_tab()
-            .session
-            .as_ref()
-            .map(|s| s.conn.clone())
-        else {
+        let Some(conn) = self.active_tab().session.as_ref().map(|s| s.conn.clone()) else {
             return;
         };
         if let Some(ModalState::ServerTools { loading, error, .. }) = self.modal.as_mut() {
@@ -3846,7 +4484,9 @@ impl AceApp {
         let headers = vec!["Variable".into(), "Value".into()];
         let rows: Vec<Vec<GridCell>> = variables
             .iter()
-            .filter(|(k, v)| q.is_empty() || k.to_lowercase().contains(&q) || v.to_lowercase().contains(&q))
+            .filter(|(k, v)| {
+                q.is_empty() || k.to_lowercase().contains(&q) || v.to_lowercase().contains(&q)
+            })
             .map(|(k, v)| vec![GridCell::text(k.clone()), GridCell::text(v.clone())])
             .collect();
         var_table.update(cx, |t, cx| {
@@ -3872,12 +4512,7 @@ impl AceApp {
         let Some(pid) = pid else {
             return;
         };
-        let Some(conn) = self
-            .active_tab()
-            .session
-            .as_ref()
-            .map(|s| s.conn.clone())
-        else {
+        let Some(conn) = self.active_tab().session.as_ref().map(|s| s.conn.clone()) else {
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
@@ -3942,7 +4577,9 @@ fn apply_structure_to_session(
     let comment_in = session.table_comment_input.clone();
     set_input_val(&comment_in, comment, window, cx);
     let col_hints: Vec<ColumnHint> = meta.columns.iter().map(ColumnHint::from).collect();
-    session.schema_catalog.set_table_columns(&meta.name, col_hints);
+    session
+        .schema_catalog
+        .set_table_columns(&meta.name, col_hints);
     session.table_meta = Some(meta);
     session.triggers = triggers;
 }
@@ -4027,6 +4664,13 @@ impl Render for AceApp {
             .on_action(cx.listener(|this, _: &DismissModal, _, cx| {
                 if this.modal.is_some() {
                     this.close_modal(cx);
+                } else if this
+                    .active_tab()
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.query_edit.is_some())
+                {
+                    this.cancel_query_cell_edit(cx);
                 }
             }))
             .child(tab_bar)
@@ -4179,12 +4823,7 @@ pub fn run_gui() {
             KeyBinding::new("ctrl-space", ShowCompletions, Some("Input")),
             mod_binding("cmd-t", "ctrl-t", NewWindowTab, Some("AceApp")),
             mod_binding("cmd-w", "ctrl-w", CloseWindowTab, Some("AceApp")),
-            mod_binding(
-                "cmd-shift-c",
-                "ctrl-shift-c",
-                ToggleConsole,
-                Some("AceApp"),
-            ),
+            mod_binding("cmd-shift-c", "ctrl-shift-c", ToggleConsole, Some("AceApp")),
             KeyBinding::new("escape", DismissModal, Some("AceApp")),
         ];
         #[cfg(not(target_os = "macos"))]

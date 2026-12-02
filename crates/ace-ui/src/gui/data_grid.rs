@@ -1,8 +1,9 @@
 //! Reusable virtualized Sequel-Ace-style DataTable delegate built on gpui-component DataTable.
 
 use crate::gui::theme::Palette;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::table::{Column, ColumnSort, TableDelegate, TableState};
-use gpui_kit::component::{h_flex, ActiveTheme as _};
+use gpui_kit::component::{h_flex, ActiveTheme as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -55,6 +56,8 @@ pub struct AceGridDelegate {
     empty_label: SharedString,
     on_sort: Option<SortHandler>,
     loading: bool,
+    editing_cell: Option<(usize, usize)>,
+    edit_input: Option<Entity<InputState>>,
 }
 
 impl AceGridDelegate {
@@ -66,6 +69,8 @@ impl AceGridDelegate {
             empty_label: empty_label.into(),
             on_sort: None,
             loading: false,
+            editing_cell: None,
+            edit_input: None,
         }
     }
 
@@ -163,6 +168,30 @@ impl AceGridDelegate {
     pub fn clear(&mut self) {
         self.columns.clear();
         self.rows.clear();
+        self.clear_editing();
+    }
+
+    pub fn set_editing(&mut self, cell: Option<(usize, usize)>, input: Option<Entity<InputState>>) {
+        self.editing_cell = cell;
+        self.edit_input = input;
+    }
+
+    pub fn clear_editing(&mut self) {
+        self.editing_cell = None;
+        self.edit_input = None;
+    }
+
+    pub fn cell_mut(&mut self, row: usize, col: usize) -> Option<&mut GridCell> {
+        self.rows.get_mut(row).and_then(|r| r.get_mut(col))
+    }
+
+    pub fn set_cell(&mut self, row: usize, col: usize, cell: GridCell) -> bool {
+        if let Some(target) = self.cell_mut(row, col) {
+            *target = cell;
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -260,6 +289,15 @@ impl TableDelegate for AceGridDelegate {
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         let p = Palette::for_app(cx);
+        if self.editing_cell == Some((row_ix, col_ix)) {
+            if let Some(input) = self.edit_input.clone() {
+                return div()
+                    .w_full()
+                    .child(Input::new(&input).small())
+                    .into_any_element();
+            }
+        }
+
         let cell = self.rows.get(row_ix).and_then(|r| r.get(col_ix));
         let (text, is_null, is_numeric) = match cell {
             Some(c) => {
@@ -279,6 +317,7 @@ impl TableDelegate for AceGridDelegate {
             .when(!is_null, |el| el.text_color(p.text))
             .when(is_numeric, |el| el.text_right())
             .child(text)
+            .into_any_element()
     }
 
     fn cell_label(&self, row_ix: usize, col_ix: usize, _cx: &App) -> Option<SharedString> {

@@ -59,6 +59,79 @@ impl AceApp {
                     .into_any_element(),
             ),
 
+            ModalState::ConfirmQueryUpdate { sql, .. } => modal_shell(
+                "Confirm Update".into(),
+                px(560.),
+                p,
+                cx,
+                v_flex()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text_secondary)
+                            .child("Update this cell with the following SQL?"),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .p(px(10.))
+                            .rounded(px(6.))
+                            .bg(p.surface_subtle)
+                            .border_1()
+                            .border_color(p.border)
+                            .font_family("Menlo")
+                            .text_xs()
+                            .text_color(p.text)
+                            .child(sql.clone()),
+                    )
+                    .into_any_element(),
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(
+                        Button::new("qupd-cancel")
+                            .outline()
+                            .small()
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+                    )
+                    .child(
+                        Button::new("qupd-confirm")
+                            .primary()
+                            .small()
+                            .label("Update")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.execute_confirm_modal(window, cx);
+                            })),
+                    )
+                    .into_any_element(),
+            ),
+
+            ModalState::Notice { title, message } => modal_shell(
+                title.clone(),
+                px(480.),
+                p,
+                cx,
+                div()
+                    .text_xs()
+                    .text_color(p.text_secondary)
+                    .child(message.clone())
+                    .into_any_element(),
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .child(
+                        Button::new("notice-ok")
+                            .primary()
+                            .small()
+                            .label("OK")
+                            .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+                    )
+                    .into_any_element(),
+            ),
+
             ModalState::FieldEditor {
                 column_name,
                 is_null,

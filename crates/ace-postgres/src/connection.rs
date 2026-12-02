@@ -197,7 +197,7 @@ impl Connection for PostgresConnection {
             )
             .await
             .map_err(|e| AceError::Query(e.to_string()))?;
-        let columns = rows
+        let mut columns: Vec<ColumnMeta> = rows
             .iter()
             .map(|r| {
                 let nullable: String = r.get(2);
@@ -225,6 +225,51 @@ impl Connection for PostgresConnection {
                 }
             })
             .collect();
+
+        let key_rows = client
+            .query(
+                "SELECT tc.constraint_name, tc.constraint_type, kcu.column_name, kcu.ordinal_position                  FROM information_schema.table_constraints tc                  JOIN information_schema.key_column_usage kcu                    ON tc.constraint_schema = kcu.constraint_schema                   AND tc.constraint_name = kcu.constraint_name                   AND tc.table_schema = kcu.table_schema                   AND tc.table_name = kcu.table_name                  WHERE tc.table_schema = $1 AND tc.table_name = $2                    AND tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE')                  ORDER BY tc.constraint_type, tc.constraint_name, kcu.ordinal_position",
+                &[&schema, &table],
+            )
+            .await
+            .map_err(|e| AceError::Query(e.to_string()))?;
+
+        let mut indexes: Vec<IndexMeta> = Vec::new();
+        for row in &key_rows {
+            let name: String = row.get(0);
+            let kind: String = row.get(1);
+            let column: String = row.get(2);
+            let is_primary = kind.eq_ignore_ascii_case("PRIMARY KEY");
+            if is_primary {
+                if let Some(col) = columns.iter_mut().find(|c| c.name == column) {
+                    col.primary_key = true;
+                }
+            }
+            match indexes.iter_mut().find(|idx| idx.name == name) {
+                Some(idx) => idx.columns.push(IndexColumn {
+                    name: column,
+                    sub_part: None,
+                    descending: false,
+                }),
+                None => indexes.push(IndexMeta {
+                    name,
+                    columns: vec![IndexColumn {
+                        name: column,
+                        sub_part: None,
+                        descending: false,
+                    }],
+                    unique: true,
+                    primary: is_primary,
+                    index_type: if is_primary {
+                        "PRIMARY".into()
+                    } else {
+                        "UNIQUE".into()
+                    },
+                    comment: None,
+                }),
+            }
+        }
+
         Ok(TableMeta {
             name: table.to_string(),
             database: schema.to_string(),
@@ -235,7 +280,7 @@ impl Connection for PostgresConnection {
             auto_increment: None,
             create_options: None,
             columns,
-            indexes: Vec::new(),
+            indexes,
             foreign_keys: Vec::new(),
             create_sql: None,
         })

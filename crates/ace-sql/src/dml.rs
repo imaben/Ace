@@ -4,14 +4,23 @@ use ace_driver::dialect::Dialect;
 use std::sync::Arc;
 
 pub fn sql_literal(raw: &str, is_null: bool) -> String {
-    if is_null || raw.eq_ignore_ascii_case("NULL") && raw.len() == 4 {
+    sql_literal_quoted(raw, is_null, |s| format!("'{}'", s.replace('\'', "''")))
+}
+
+/// Quote a literal using the active SQL dialect's string escaping.
+pub fn sql_literal_dialect(dialect: &dyn Dialect, raw: &str, is_null: bool) -> String {
+    sql_literal_quoted(raw, is_null, |s| dialect.quote_string(s))
+}
+
+fn sql_literal_quoted(raw: &str, is_null: bool, quote: impl Fn(&str) -> String) -> String {
+    if is_null || raw.eq_ignore_ascii_case("NULL") {
         return "NULL".into();
     }
     // Numeric-looking values stay unquoted for convenience; otherwise quote as string.
     if looks_numeric(raw) {
         return raw.to_string();
     }
-    format!("'{}'", raw.replace('\'', "''"))
+    quote(raw)
 }
 
 fn looks_numeric(s: &str) -> bool {
@@ -68,7 +77,11 @@ pub fn build_update_row(
     let (keys, add_limit) = if !pk_columns.is_empty() {
         (pk_columns, false)
     } else if !fallback_all_columns.is_empty() {
-        (fallback_all_columns, dialect.engine() == ace_core::EngineKind::Mysql || dialect.engine() == ace_core::EngineKind::MariaDb)
+        (
+            fallback_all_columns,
+            dialect.engine() == ace_core::EngineKind::Mysql
+                || dialect.engine() == ace_core::EngineKind::MariaDb,
+        )
     } else {
         return Err("Cannot update: unable to identify target row".into());
     };
@@ -78,11 +91,7 @@ pub fn build_update_row(
             if *is_null {
                 format!("{} IS NULL", dialect.quote_ident(col))
             } else {
-                format!(
-                    "{} = {}",
-                    dialect.quote_ident(col),
-                    sql_literal(val, false)
-                )
+                format!("{} = {}", dialect.quote_ident(col), sql_literal(val, false))
             }
         })
         .collect();
@@ -104,7 +113,11 @@ pub fn build_delete_row(
     let (keys, add_limit) = if !pk_columns.is_empty() {
         (pk_columns, false)
     } else if !fallback_all_columns.is_empty() {
-        (fallback_all_columns, dialect.engine() == ace_core::EngineKind::Mysql || dialect.engine() == ace_core::EngineKind::MariaDb)
+        (
+            fallback_all_columns,
+            dialect.engine() == ace_core::EngineKind::Mysql
+                || dialect.engine() == ace_core::EngineKind::MariaDb,
+        )
     } else {
         return Err("Cannot delete: unable to identify target row".into());
     };
@@ -114,11 +127,7 @@ pub fn build_delete_row(
             if *is_null {
                 format!("{} IS NULL", dialect.quote_ident(col))
             } else {
-                format!(
-                    "{} = {}",
-                    dialect.quote_ident(col),
-                    sql_literal(val, false)
-                )
+                format!("{} = {}", dialect.quote_ident(col), sql_literal(val, false))
             }
         })
         .collect();
@@ -255,7 +264,10 @@ mod tests {
             &[("id".into(), "1".into())],
         )
         .unwrap();
-        assert_eq!(sql, "UPDATE `app`.`users` SET `name` = 'Ada' WHERE `id` = 1");
+        assert_eq!(
+            sql,
+            "UPDATE `app`.`users` SET `name` = 'Ada' WHERE `id` = 1"
+        );
     }
 
     #[test]
@@ -265,6 +277,13 @@ mod tests {
         assert_eq!(sql_literal("0", false), "0");
         assert_eq!(sql_literal("0.5", false), "0.5");
         assert_eq!(sql_literal("-42", false), "-42");
+    }
+
+    #[test]
+    fn null_literal_works_with_empty_value() {
+        assert_eq!(sql_literal("", true), "NULL");
+        assert_eq!(sql_literal("NULL", false), "NULL");
+        assert_eq!(sql_literal("", false), "''");
     }
 
     #[test]
