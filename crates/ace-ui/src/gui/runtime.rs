@@ -18,6 +18,7 @@ use ace_driver::result::{QueryResult, StreamingQueryResult};
 use ace_driver::{Connection, DriverRegistry};
 use ace_io::{export_query_result, ExportFormat, ExportOptions};
 use ace_net::SshTunnel;
+use ace_sql::{apply_catalog_result, catalog_queries, DdlCatalog};
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::path::Path;
@@ -282,7 +283,21 @@ pub struct ConnectedBundle {
     pub databases: Vec<String>,
     pub current_db: String,
     pub objects: Vec<DatabaseObject>,
+    pub ddl_catalog: DdlCatalog,
     pub status: String,
+}
+
+pub async fn load_ddl_catalog(conn: &Arc<dyn Connection>, engine: EngineKind) -> DdlCatalog {
+    let mut catalog = DdlCatalog::fallback(engine);
+    for (kind, sql) in catalog_queries(engine) {
+        if let Ok(result) = conn
+            .execute(&sql, QueryOptions::default(), CancelToken::new())
+            .await
+        {
+            let _ = apply_catalog_result(&mut catalog, kind, &result);
+        }
+    }
+    catalog
 }
 
 async fn open_raw_connection(
@@ -381,6 +396,8 @@ pub async fn connect_session(
         None => tf(Msg::ConnectedTo, &[("target", info.display_host())]),
     };
 
+    let ddl_catalog = load_ddl_catalog(&raw_conn, info.engine).await;
+
     Ok(ConnectedBundle {
         conn,
         raw_conn,
@@ -388,6 +405,7 @@ pub async fn connect_session(
         databases,
         current_db,
         objects,
+        ddl_catalog,
         status,
     })
 }

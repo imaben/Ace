@@ -1,8 +1,9 @@
 //! GPUI Kit desktop shell — faithful minimalist Sequel Ace layout & workflows.
 
-pub mod console;
 pub mod connection_view;
+pub mod console;
 pub mod data_grid;
+mod ddl_form;
 pub mod design;
 pub mod loading;
 pub mod modals;

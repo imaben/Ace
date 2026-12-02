@@ -1,5 +1,6 @@
 //! Sequel Ace design tokens — single source of truth for every screen.
 
+use gpui_kit::component::Size;
 use gpui_kit::{px, rgb, Pixels, Rgba};
 
 /// Colour tokens (macOS dark / Sequel Ace).
@@ -123,6 +124,13 @@ impl Tokens {
         }
     }
 }
+
+/// Size for Input, Select, Textarea, and Checkbox so their text matches Ace chrome.
+///
+/// gpui-component maps `Size::XSmall` to `text_xs` (0.75rem), the size already
+/// used by tab labels, the data grid, and modal field labels. `Size::Small` and
+/// `Size::Medium` both use `text_sm` (0.875rem), which looks one step larger.
+pub const CONTROL_SIZE: Size = Size::XSmall;
 
 /// Active tokens for the running UI (always dark SA for now).
 pub fn tokens() -> Tokens {

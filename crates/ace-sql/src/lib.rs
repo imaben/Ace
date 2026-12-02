@@ -7,6 +7,7 @@ pub mod dml;
 pub mod filter;
 pub mod format;
 pub mod query_update;
+pub mod schema;
 pub mod split;
 
 pub use classify::*;
@@ -16,4 +17,5 @@ pub use dml::*;
 pub use filter::*;
 pub use format::*;
 pub use query_update::*;
+pub use schema::*;
 pub use split::*;

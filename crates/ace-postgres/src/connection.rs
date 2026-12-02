@@ -190,9 +190,7 @@ impl Connection for PostgresConnection {
         let client = self.client.lock().await;
         let rows = client
             .query(
-                "SELECT column_name, data_type, is_nullable, column_default, ordinal_position \
-                 FROM information_schema.columns \
-                 WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position",
+                "SELECT column_name, data_type, is_nullable, column_default, ordinal_position,                  character_maximum_length, numeric_precision, numeric_scale, collation_name,                  is_identity, identity_generation, datetime_precision, udt_name                  FROM information_schema.columns                  WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position",
                 &[&schema, &table],
             )
             .await
@@ -200,24 +198,83 @@ impl Connection for PostgresConnection {
         let mut columns: Vec<ColumnMeta> = rows
             .iter()
             .map(|r| {
+                let data_type: String = r.get(1);
                 let nullable: String = r.get(2);
+                let default: Option<String> = r.get(3);
+                let char_len: Option<i32> = r.get(5);
+                let num_prec: Option<i32> = r.get(6);
+                let num_scale: Option<i32> = r.get(7);
+                let collation: Option<String> = r.get(8);
+                let is_identity: String = r.get(9);
+                let identity_generation: Option<String> = r.get(10);
+                let dt_prec: Option<i32> = r.get(11);
+                let udt_name: String = r.get(12);
+                let lower = data_type.to_ascii_lowercase();
+                let typmod = if matches!(
+                    lower.as_str(),
+                    "character varying" | "character" | "char" | "varchar" | "bit" | "bit varying"
+                ) {
+                    char_len.map(|n| n.to_string())
+                } else if matches!(lower.as_str(), "numeric" | "decimal") {
+                    match (num_prec, num_scale) {
+                        (Some(p), Some(s)) => Some(format!("{p},{s}")),
+                        (Some(p), None) => Some(p.to_string()),
+                        _ => None,
+                    }
+                } else if matches!(
+                    lower.as_str(),
+                    "timestamp"
+                        | "timestamp without time zone"
+                        | "timestamp with time zone"
+                        | "time"
+                        | "time without time zone"
+                        | "time with time zone"
+                        | "interval"
+                ) {
+                    dt_prec.filter(|n| *n > 0).map(|n| n.to_string())
+                } else {
+                    None
+                };
+                let base = if lower == "user-defined" && !udt_name.is_empty() {
+                    udt_name
+                } else {
+                    data_type.clone()
+                };
+                let full_type = match typmod {
+                    Some(m) => format!("{base}({m})"),
+                    None => base,
+                };
+                let auto_increment = is_identity.eq_ignore_ascii_case("YES")
+                    || default
+                        .as_deref()
+                        .is_some_and(|d| d.to_ascii_lowercase().starts_with("nextval("));
+                let extra = if is_identity.eq_ignore_ascii_case("YES") {
+                    Some(format!(
+                        "identity {}",
+                        identity_generation
+                            .unwrap_or_else(|| "BY DEFAULT".into())
+                            .to_ascii_lowercase()
+                    ))
+                } else {
+                    None
+                };
                 ColumnMeta {
                     name: r.get(0),
-                    data_type: r.get(1),
-                    full_type: r.get(1),
+                    data_type,
+                    full_type,
                     nullable: nullable.eq_ignore_ascii_case("YES"),
                     primary_key: false,
-                    auto_increment: false,
-                    default: r.get(3),
-                    extra: None,
+                    auto_increment,
+                    default,
+                    extra,
                     comment: None,
                     charset: None,
-                    collation: None,
+                    collation,
                     unsigned: false,
                     zerofill: false,
-                    character_maximum_length: None,
-                    numeric_precision: None,
-                    numeric_scale: None,
+                    character_maximum_length: char_len.map(|n| n as u64),
+                    numeric_precision: num_prec.map(|n| n as u32),
+                    numeric_scale: num_scale.map(|n| n as u32),
                     ordinal_position: {
                         let n: i32 = r.get(4);
                         n as u32

@@ -1,5 +1,6 @@
 //! Sequel Ace Connection screen: hierarchical Favorites sidebar + minimalist Connection form.
 
+use crate::gui::design::CONTROL_SIZE;
 use crate::gui::loading::{loading_bar, loading_spinner};
 use crate::gui::root::AceApp;
 use crate::gui::runtime::demo_connection;
@@ -134,7 +135,7 @@ impl AceApp {
             .child(
                 div().px(px(10.)).pt(px(10.)).pb(px(8.)).child(
                     Input::new(&draft.inputs.favorites_search)
-                        .small()
+                        .with_size(CONTROL_SIZE)
                         .cleanable(true)
                         .prefix(
                             Icon::new(Lucide::Search)
@@ -444,7 +445,7 @@ impl AceApp {
         if engine == EngineKind::Sqlite {
             method_fields.push(form_row(
                 t_str(Msg::DatabaseFile),
-                Input::new(&draft.inputs.database).small(),
+                Input::new(&draft.inputs.database).with_size(CONTROL_SIZE),
                 p,
             ));
         } else {
@@ -452,76 +453,82 @@ impl AceApp {
                 ConnectionMethod::Tcp => {
                     method_fields.push(form_row(
                         t_str(Msg::Host),
-                        Input::new(&draft.inputs.host).small(),
+                        Input::new(&draft.inputs.host).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Username),
-                        Input::new(&draft.inputs.user).small(),
+                        Input::new(&draft.inputs.user).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Password),
-                        Input::new(&draft.inputs.password).small().mask_toggle(),
+                        Input::new(&draft.inputs.password)
+                            .with_size(CONTROL_SIZE)
+                            .mask_toggle(),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Database),
-                        Input::new(&draft.inputs.database).small(),
+                        Input::new(&draft.inputs.database).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Port),
-                        Input::new(&draft.inputs.port).small(),
+                        Input::new(&draft.inputs.port).with_size(CONTROL_SIZE),
                         p,
                     ));
                 }
                 ConnectionMethod::Socket => {
                     method_fields.push(form_row(
                         t_str(Msg::Socket),
-                        Input::new(&draft.inputs.socket).small(),
+                        Input::new(&draft.inputs.socket).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Username),
-                        Input::new(&draft.inputs.user).small(),
+                        Input::new(&draft.inputs.user).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Password),
-                        Input::new(&draft.inputs.password).small().mask_toggle(),
+                        Input::new(&draft.inputs.password)
+                            .with_size(CONTROL_SIZE)
+                            .mask_toggle(),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Database),
-                        Input::new(&draft.inputs.database).small(),
+                        Input::new(&draft.inputs.database).with_size(CONTROL_SIZE),
                         p,
                     ));
                 }
                 ConnectionMethod::SshTunnel => {
                     method_fields.push(form_row(
                         t_str(Msg::MysqlHost),
-                        Input::new(&draft.inputs.host).small(),
+                        Input::new(&draft.inputs.host).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Username),
-                        Input::new(&draft.inputs.user).small(),
+                        Input::new(&draft.inputs.user).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Password),
-                        Input::new(&draft.inputs.password).small().mask_toggle(),
+                        Input::new(&draft.inputs.password)
+                            .with_size(CONTROL_SIZE)
+                            .mask_toggle(),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Database),
-                        Input::new(&draft.inputs.database).small(),
+                        Input::new(&draft.inputs.database).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Port),
-                        Input::new(&draft.inputs.port).small(),
+                        Input::new(&draft.inputs.port).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(
@@ -534,106 +541,108 @@ impl AceApp {
                     );
                     method_fields.push(form_row(
                         t_str(Msg::SshHost),
-                        Input::new(&draft.inputs.ssh_host).small(),
+                        Input::new(&draft.inputs.ssh_host).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::SshUser),
-                        Input::new(&draft.inputs.ssh_user).small(),
+                        Input::new(&draft.inputs.ssh_user).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::SshPassword),
-                        Input::new(&draft.inputs.ssh_password).small().mask_toggle(),
+                        Input::new(&draft.inputs.ssh_password)
+                            .with_size(CONTROL_SIZE)
+                            .mask_toggle(),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::SshKey),
-                        Input::new(&draft.inputs.ssh_key).small(),
+                        Input::new(&draft.inputs.ssh_key).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::SshPort),
-                        Input::new(&draft.inputs.ssh_port).small(),
+                        Input::new(&draft.inputs.ssh_port).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::RemoteSocket),
-                        Input::new(&draft.inputs.ssh_remote_socket).small(),
+                        Input::new(&draft.inputs.ssh_remote_socket).with_size(CONTROL_SIZE),
                         p,
                     ));
                 }
                 ConnectionMethod::AwsIam => {
                     method_fields.push(form_row(
                         t_str(Msg::Host),
-                        Input::new(&draft.inputs.host).small(),
+                        Input::new(&draft.inputs.host).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Username),
-                        Input::new(&draft.inputs.user).small(),
+                        Input::new(&draft.inputs.user).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Database),
-                        Input::new(&draft.inputs.database).small(),
+                        Input::new(&draft.inputs.database).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Port),
-                        Input::new(&draft.inputs.port).small(),
+                        Input::new(&draft.inputs.port).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::AwsProfile),
-                        Input::new(&draft.inputs.aws_profile).small(),
+                        Input::new(&draft.inputs.aws_profile).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Region),
-                        Input::new(&draft.inputs.aws_region).small(),
+                        Input::new(&draft.inputs.aws_region).with_size(CONTROL_SIZE),
                         p,
                     ));
                 }
                 ConnectionMethod::Vault => {
                     method_fields.push(form_row(
                         t_str(Msg::Host),
-                        Input::new(&draft.inputs.host).small(),
+                        Input::new(&draft.inputs.host).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Database),
-                        Input::new(&draft.inputs.database).small(),
+                        Input::new(&draft.inputs.database).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Port),
-                        Input::new(&draft.inputs.port).small(),
+                        Input::new(&draft.inputs.port).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::VaultHost),
-                        Input::new(&draft.inputs.vault_host).small(),
+                        Input::new(&draft.inputs.vault_host).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::VaultPort),
-                        Input::new(&draft.inputs.vault_port).small(),
+                        Input::new(&draft.inputs.vault_port).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::OidcMount),
-                        Input::new(&draft.inputs.vault_oidc).small(),
+                        Input::new(&draft.inputs.vault_oidc).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::VaultMount),
-                        Input::new(&draft.inputs.vault_mount).small(),
+                        Input::new(&draft.inputs.vault_mount).with_size(CONTROL_SIZE),
                         p,
                     ));
                     method_fields.push(form_row(
                         t_str(Msg::Role),
-                        Input::new(&draft.inputs.vault_role).small(),
+                        Input::new(&draft.inputs.vault_role).with_size(CONTROL_SIZE),
                         p,
                     ));
                 }
@@ -791,7 +800,7 @@ impl AceApp {
                                     // Name
                                     .child(form_row(
                                         t_str(Msg::Name),
-                                        Input::new(&draft.inputs.name).small(),
+                                        Input::new(&draft.inputs.name).with_size(CONTROL_SIZE),
                                         p,
                                     ))
                                     // Colour swatches
@@ -882,7 +891,7 @@ impl AceApp {
                                                     row.child(
                                                         div().w(px(110.)).child(
                                                             Input::new(&draft.inputs.timezone_fixed)
-                                                                .small(),
+                                                                .with_size(CONTROL_SIZE),
                                                         ),
                                                     )
                                                 }),
@@ -905,7 +914,7 @@ impl AceApp {
                                                             .child(
                                                                 div().w(px(164.)).flex_shrink_0().child(
                                                                     Checkbox::new("opt-ssl")
-                                                                        .small()
+                                                                        .with_size(CONTROL_SIZE)
                                                                         .label(t(Msg::RequireSsl))
                                                                         .checked(use_ssl)
                                                                         .on_click(cx.listener(
@@ -921,7 +930,7 @@ impl AceApp {
                                                             .child(
                                                                 div().flex_1().child(
                                                                     Checkbox::new("opt-rsa")
-                                                                        .small()
+                                                                        .with_size(CONTROL_SIZE)
                                                                         .label(t(Msg::GetPublicKey))
                                                                         .checked(rsa)
                                                                         .on_click(cx.listener(
@@ -944,7 +953,7 @@ impl AceApp {
                                                                 .child(
                                                                     div().w(px(164.)).flex_shrink_0().child(
                                                                         Checkbox::new("opt-ssl-verify")
-                                                                            .small()
+                                                                            .with_size(CONTROL_SIZE)
                                                                             .label(t(Msg::VerifyServerCert))
                                                                             .checked(verify_ssl)
                                                                             .on_click(cx.listener(
@@ -968,7 +977,7 @@ impl AceApp {
                                                         .child(
                                                             div().w(px(164.)).flex_shrink_0().child(
                                                                 Checkbox::new("opt-compress")
-                                                                    .small()
+                                                                    .with_size(CONTROL_SIZE)
                                                                     .label(t(Msg::UseCompression))
                                                                     .checked(compression)
                                                                     .on_click(cx.listener(
@@ -985,7 +994,7 @@ impl AceApp {
                                                         .child(
                                                             div().flex_1().child(
                                                                 Checkbox::new("opt-local-infile")
-                                                                    .small()
+                                                                    .with_size(CONTROL_SIZE)
                                                                     .label(t(Msg::LocalDataInfile))
                                                                     .checked(local_infile)
                                                                     .on_click(cx.listener(
@@ -1003,7 +1012,7 @@ impl AceApp {
                                                 .child(
                                                     h_flex().w_full().items_center().child(
                                                         Checkbox::new("opt-cleartext")
-                                                            .small()
+                                                            .with_size(CONTROL_SIZE)
                                                             .label(t(Msg::EnableCleartextPlugin))
                                                             .checked(cleartext)
                                                             .on_click(cx.listener(
@@ -1028,17 +1037,17 @@ impl AceApp {
                                                 .gap(px(6.))
                                                 .child(form_row(
                                                     t_str(Msg::CaCert),
-                                                    Input::new(&draft.inputs.ssl_ca).small(),
+                                                    Input::new(&draft.inputs.ssl_ca).with_size(CONTROL_SIZE),
                                                     p,
                                                 ))
                                                 .child(form_row(
                                                     t_str(Msg::Certificate),
-                                                    Input::new(&draft.inputs.ssl_cert).small(),
+                                                    Input::new(&draft.inputs.ssl_cert).with_size(CONTROL_SIZE),
                                                     p,
                                                 ))
                                                 .child(form_row(
                                                     t_str(Msg::KeyFile),
-                                                    Input::new(&draft.inputs.ssl_key).small(),
+                                                    Input::new(&draft.inputs.ssl_key).with_size(CONTROL_SIZE),
                                                     p,
                                                 )),
                                         )

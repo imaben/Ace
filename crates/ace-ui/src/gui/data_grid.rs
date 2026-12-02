@@ -1,5 +1,6 @@
 //! Reusable virtualized Sequel-Ace-style DataTable delegate built on gpui-component DataTable.
 
+use crate::gui::design::CONTROL_SIZE;
 use crate::gui::theme::Palette;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::table::{Column, ColumnSort, TableDelegate, TableState};
@@ -297,7 +298,7 @@ impl TableDelegate for AceGridDelegate {
             if let Some(input) = self.edit_input.clone() {
                 return div()
                     .w_full()
-                    .child(Input::new(&input).small())
+                    .child(Input::new(&input).with_size(CONTROL_SIZE))
                     .into_any_element();
             }
         }

@@ -7,7 +7,7 @@ pub mod components;
 pub mod tokens;
 
 pub use components::*;
-pub use tokens::{tokens, ColorTokens, LayoutTokens, SpaceTokens, Tokens};
+pub use tokens::{tokens, ColorTokens, LayoutTokens, SpaceTokens, Tokens, CONTROL_SIZE};
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;

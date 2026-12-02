@@ -2,6 +2,7 @@
 
 use crate::gui::console::ConsoleLog;
 use crate::gui::data_grid::{AceGridDelegate, GridCell};
+use crate::gui::ddl_form::SelectOption;
 use crate::gui::sql_complete::SchemaCatalog;
 use crate::views::MainViewTab;
 use ace_core::{ConnectionInfo, ConnectionMethod, EngineKind, TimeZoneMode};
@@ -11,7 +12,7 @@ use ace_driver::meta::{
 use ace_driver::result::QueryResult;
 use ace_driver::Connection;
 use ace_io::ExportFormat;
-use ace_sql::FilterOp;
+use ace_sql::{ColumnSpec, DdlCatalog, FilterOp};
 use gpui_kit::component::input::{EditorState, InputState, TextareaState};
 use gpui_kit::component::select::{SearchableVec, SelectState};
 use gpui_kit::component::table::TableState;
@@ -107,6 +108,7 @@ pub struct WorkspaceSession {
     pub conn: Arc<dyn Connection>,
     pub raw_conn: Arc<dyn Connection>,
     pub schema_catalog: SchemaCatalog,
+    pub ddl_catalog: DdlCatalog,
     pub server_info: Option<ServerInfo>,
     pub console: ConsoleLog,
     pub console_open: bool,
@@ -378,9 +380,12 @@ pub enum ModalState {
         collation: Entity<InputState>,
     },
     AddTable {
+        engine_kind: EngineKind,
         name: Entity<InputState>,
-        engine: Entity<InputState>,
-        charset: Entity<InputState>,
+        engine: Entity<SelectState<SearchableVec<SelectOption>>>,
+        charset: Entity<SelectState<SearchableVec<SelectOption>>>,
+        collation: Entity<SelectState<SearchableVec<SelectOption>>>,
+        comment: Entity<InputState>,
     },
     RenameTable {
         old_name: String,
@@ -389,12 +394,22 @@ pub enum ModalState {
     EditColumn {
         table: String,
         editing_old_name: Option<String>,
+        original: Option<ColumnSpec>,
+        engine_kind: EngineKind,
         name: Entity<InputState>,
-        data_type: Entity<InputState>,
-        nullable: bool,
-        auto_increment: bool,
+        data_type: Entity<SelectState<SearchableVec<SelectOption>>>,
+        custom_type: Entity<InputState>,
+        length: Entity<InputState>,
+        charset: Entity<SelectState<SearchableVec<SelectOption>>>,
+        collation: Entity<SelectState<SearchableVec<SelectOption>>>,
         default_val: Entity<InputState>,
         comment: Entity<InputState>,
+        nullable: bool,
+        auto_increment: bool,
+        unsigned: bool,
+        zerofill: bool,
+        on_update: bool,
+        primary_key: bool,
     },
     AddIndex {
         table: String,

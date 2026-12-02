@@ -2,6 +2,7 @@
 //! all 6 Database Views (Structure, Content, Relations, Triggers, Table Info, Query),
 //! and the collapsible bottom SQL Query Console.
 
+use crate::gui::design::CONTROL_SIZE;
 use crate::gui::loading::{loading_inline, loading_pane, loading_pane_empty};
 use crate::gui::root::apply_locale;
 use crate::gui::root::AceApp;
@@ -341,7 +342,7 @@ impl AceApp {
                     .child(
                         div().flex_1().min_w_0().child(
                             Select::new(&session.db_select)
-                                .small()
+                                .with_size(CONTROL_SIZE)
                                 .placeholder(t(Msg::ChooseDatabase))
                                 .menu_width(px(220.)),
                         ),
@@ -663,7 +664,7 @@ impl AceApp {
             .child(
                 div().px(px(8.)).py(px(8.)).child(
                     Input::new(&session.object_filter)
-                        .small()
+                        .with_size(CONTROL_SIZE)
                         .cleanable(true)
                         .prefix(
                             Icon::new(Lucide::Search)
@@ -999,7 +1000,7 @@ impl AceApp {
                     .child(
                         div().w(px(155.)).child(
                             Select::new(&session.filter_col_select)
-                                .small()
+                                .with_size(CONTROL_SIZE)
                                 .placeholder(t(Msg::ColumnOrWhere))
                                 .menu_width(px(180.)),
                         ),
@@ -1007,14 +1008,14 @@ impl AceApp {
                     .child(
                         div().w(px(112.)).child(
                             Select::new(&session.filter_op_select)
-                                .small()
+                                .with_size(CONTROL_SIZE)
                                 .menu_width(px(130.)),
                         ),
                     )
                     .child(
                         div().flex_1().min_w(px(120.)).child(
                             Input::new(&session.content_filter_value)
-                                .small()
+                                .with_size(CONTROL_SIZE)
                                 .cleanable(true),
                         ),
                     )
@@ -1079,10 +1080,9 @@ impl AceApp {
                                 .child(label),
                         )
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(140.))
-                                .child(Input::new(&session.cell_edit_input).small()),
+                            div().flex_1().min_w(px(140.)).child(
+                                Input::new(&session.cell_edit_input).with_size(CONTROL_SIZE),
+                            ),
                         )
                         .child(
                             Button::new("cell-save")
@@ -1617,9 +1617,12 @@ impl AceApp {
                                                 .text_color(p.text_muted)
                                                 .child(t(Msg::Comment)),
                                         )
-                                        .child(div().flex_1().child(
-                                            Input::new(&session.table_comment_input).small(),
-                                        ))
+                                        .child(
+                                            div().flex_1().child(
+                                                Input::new(&session.table_comment_input)
+                                                    .with_size(CONTROL_SIZE),
+                                            ),
+                                        )
                                         .child(
                                             Button::new("info-save-comment")
                                                 .outline()

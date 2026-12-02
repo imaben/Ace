@@ -15,22 +15,22 @@ fn eid(id: impl Into<SharedString>) -> SharedString {
 
 pub fn text_label(s: impl Into<SharedString>) -> impl IntoElement {
     let t = tokens();
-    Label::new(s).text_sm().text_color(t.color.label)
+    Label::new(s).text_xs().text_color(t.color.label)
 }
 
 pub fn text_muted(s: impl Into<SharedString>) -> impl IntoElement {
     let t = tokens();
-    Label::new(s).text_sm().text_color(t.color.muted)
+    Label::new(s).text_xs().text_color(t.color.muted)
 }
 
 pub fn text_disabled(s: impl Into<SharedString>) -> impl IntoElement {
     let t = tokens();
-    Label::new(s).text_sm().text_color(t.color.disabled)
+    Label::new(s).text_xs().text_color(t.color.disabled)
 }
 
 pub fn text_danger(s: impl Into<SharedString>) -> impl IntoElement {
     let t = tokens();
-    Label::new(s).text_sm().text_color(t.color.danger)
+    Label::new(s).text_xs().text_color(t.color.danger)
 }
 
 // ─── Surfaces ───────────────────────────────────────────────────────────────
@@ -379,7 +379,7 @@ pub fn code_block(body: impl Into<SharedString>) -> impl IntoElement {
         .bg(t.color.card)
         .border_1()
         .border_color(t.color.border)
-        .child(Label::new(body).text_sm().text_color(t.color.label))
+        .child(Label::new(body).text_xs().text_color(t.color.label))
 }
 
 pub fn content_pane() -> Div {
