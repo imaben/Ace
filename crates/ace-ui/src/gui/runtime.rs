@@ -18,7 +18,7 @@ use ace_driver::result::{QueryResult, StreamingQueryResult};
 use ace_driver::{Connection, DriverRegistry};
 use ace_io::{export_query_result, ExportFormat, ExportOptions};
 use ace_net::SshTunnel;
-use ace_sql::{apply_catalog_result, catalog_queries, DdlCatalog};
+use ace_sql::{apply_catalog_result, catalog_queries, initial_catalog, DdlCatalog};
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::path::Path;
@@ -282,6 +282,7 @@ pub struct ConnectedBundle {
     pub server_info: Option<ServerInfo>,
     pub databases: Vec<String>,
     pub current_db: String,
+    pub current_schema: String,
     pub objects: Vec<DatabaseObject>,
     pub ddl_catalog: DdlCatalog,
     pub status: String,
@@ -352,43 +353,30 @@ pub async fn connect_session(
 
     let server_info = conn.server_info().await.ok();
     let databases = conn.list_databases().await.unwrap_or_default();
-    let current_db = if info.engine == EngineKind::Sqlite {
-        "main".to_string()
-    } else {
-        info.database
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| {
-                server_info
-                    .as_ref()
-                    .and_then(|s| s.current_database.clone())
-                    .filter(|s| !s.trim().is_empty())
-            })
-            .unwrap_or_else(|| {
-                databases
-                    .iter()
-                    .find(|d| {
-                        !matches!(
-                            d.as_str(),
-                            "information_schema" | "performance_schema" | "mysql" | "sys"
-                        )
-                    })
-                    .or_else(|| databases.first())
-                    .cloned()
-                    .unwrap_or_default()
-            })
-    };
+    let catalog = initial_catalog(
+        info.engine,
+        info.database.as_deref(),
+        server_info
+            .as_ref()
+            .and_then(|s| s.current_database.as_deref()),
+        &databases,
+    );
+    let current_db = catalog.database;
+    let current_schema = catalog.schema;
 
-    if !current_db.is_empty() && info.engine != EngineKind::Sqlite {
+    if !current_db.is_empty()
+        && info.engine != EngineKind::Sqlite
+        && info.engine != EngineKind::Postgres
+    {
         let _ = conn.use_database(&current_db).await;
     } else {
         logged.set_current_db_label(&current_db);
     }
 
-    let objects = if current_db.is_empty() {
+    let objects = if current_schema.is_empty() {
         Vec::new()
     } else {
-        conn.list_objects(&current_db).await.unwrap_or_default()
+        conn.list_objects(&current_schema).await.unwrap_or_default()
     };
 
     let status = match &server_info {
@@ -404,6 +392,7 @@ pub async fn connect_session(
         server_info,
         databases,
         current_db,
+        current_schema,
         objects,
         ddl_catalog,
         status,
@@ -411,20 +400,23 @@ pub async fn connect_session(
 }
 
 /// Silently fetch all `(table -> columns)` for autocomplete without cluttering the SQL Console.
+///
+/// `namespace` is the object schema: a MySQL database, a PostgreSQL schema, or
+/// SQLite `main`.
 pub async fn fetch_database_columns(
     raw_conn: &Arc<dyn Connection>,
     engine: EngineKind,
-    database: &str,
+    namespace: &str,
     table_names: &[String],
 ) -> HashMap<String, Vec<ColumnHint>> {
     let mut map: HashMap<String, Vec<ColumnHint>> = HashMap::new();
-    if database.is_empty() {
+    if namespace.is_empty() {
         return map;
     }
 
     match engine {
         EngineKind::Mysql | EngineKind::MariaDb => {
-            let escaped = database.replace('\\', "\\\\").replace('\'', "\\'");
+            let escaped = namespace.replace('\\', "\\\\").replace('\'', "\\'");
             let sql = format!(
                 "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, COLUMN_KEY, IS_NULLABLE \
                  FROM information_schema.COLUMNS \
@@ -464,7 +456,7 @@ pub async fn fetch_database_columns(
             }
         }
         EngineKind::Postgres => {
-            let escaped = database.replace('\'', "''");
+            let escaped = namespace.replace('\'', "''");
             let sql = format!(
                 "SELECT table_name, column_name, data_type, is_nullable \
                  FROM information_schema.columns \
@@ -504,7 +496,7 @@ pub async fn fetch_database_columns(
         }
         EngineKind::Sqlite => {
             for tbl in table_names.iter().take(200) {
-                if let Ok(meta) = raw_conn.table_meta(database, tbl).await {
+                if let Ok(meta) = raw_conn.table_meta(namespace, tbl).await {
                     let cols = meta.columns.iter().map(ColumnHint::from).collect();
                     map.insert(tbl.clone(), cols);
                 }

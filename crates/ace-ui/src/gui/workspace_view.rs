@@ -512,7 +512,7 @@ impl AceApp {
             .value()
             .to_string()
             .to_lowercase();
-        let db = session.current_db.clone();
+        let db = session.object_schema().to_string();
         let selected_table = session.selected_table.as_deref();
 
         let filtered: Vec<_> = session

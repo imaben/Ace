@@ -3,19 +3,44 @@
 //! Table and column SQL is generated from [`crate::schema`] specs so MySQL,
 //! PostgreSQL, and SQLite do not share a hardcoded MySQL-shaped statement.
 
-use ace_core::EngineKind;
-use ace_driver::meta::ColumnMeta;
-
 use crate::schema::{
     is_mysql_family, optional_value, type_is_numeric, ColumnSpec, TableCreateSpec,
     CUSTOM_TYPE_OPTION,
 };
+use ace_core::EngineKind;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnsupportedDdl {
+    CreateDatabase,
+    DropDatabase,
+    AddForeignKey,
+    DropForeignKey,
+    TableComment,
+    DropPrimaryKey,
+}
+
+impl UnsupportedDdl {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CreateDatabase => "creating a database",
+            Self::DropDatabase => "dropping a database",
+            Self::AddForeignKey => "adding a foreign key",
+            Self::DropForeignKey => "dropping a foreign key",
+            Self::TableComment => "table comments",
+            Self::DropPrimaryKey => "dropping a primary key",
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DdlError {
     EmptyName,
     EmptyType,
     SqliteAlterUnsupported,
+    Unsupported {
+        engine: EngineKind,
+        operation: UnsupportedDdl,
+    },
 }
 
 impl std::fmt::Display for DdlError {
@@ -27,6 +52,14 @@ impl std::fmt::Display for DdlError {
                 f,
                 "SQLite cannot change an existing column's type or constraints"
             ),
+            Self::Unsupported { engine, operation } => {
+                write!(
+                    f,
+                    "{} does not support {}",
+                    engine.display_name(),
+                    operation.as_str()
+                )
+            }
         }
     }
 }
@@ -490,102 +523,92 @@ pub fn qualify(engine: EngineKind, database: &str, table: &str) -> String {
     }
 }
 
-// Compatibility wrappers used by older call sites.
-
-pub fn add_column_sql(database: &str, table: &str, col: &ColumnMeta) -> String {
-    let spec = ColumnSpec::from_meta(EngineKind::Mysql, col);
-    add_column_sqls(EngineKind::Mysql, database, table, &spec)
-        .unwrap_or_default()
-        .into_iter()
-        .next()
-        .unwrap_or_default()
-}
-
-pub fn modify_column_sql(database: &str, table: &str, col: &ColumnMeta) -> String {
-    let spec = ColumnSpec::from_meta(EngineKind::Mysql, col);
-    change_column_sqls(EngineKind::Mysql, database, table, &col.name, None, &spec)
-        .unwrap_or_default()
-        .into_iter()
-        .next()
-        .unwrap_or_default()
-}
-
-pub fn change_column_sql(database: &str, table: &str, old_name: &str, col: &ColumnMeta) -> String {
-    let spec = ColumnSpec::from_meta(EngineKind::Mysql, col);
-    change_column_sqls(EngineKind::Mysql, database, table, old_name, None, &spec)
-        .unwrap_or_default()
-        .into_iter()
-        .next()
-        .unwrap_or_default()
-}
-
-pub fn create_table_sql(
-    database: &str,
-    table: &str,
-    engine: Option<&str>,
-    charset: Option<&str>,
-    is_sqlite: bool,
-) -> String {
-    let spec = TableCreateSpec {
-        engine_kind: if is_sqlite {
-            EngineKind::Sqlite
-        } else {
-            EngineKind::Mysql
-        },
-        database: database.to_string(),
-        name: table.to_string(),
-        table_engine: engine.map(|s| s.to_string()),
-        charset: charset.map(|s| s.to_string()),
-        collation: None,
-        comment: None,
-    };
-    create_table_sqls(&spec)
-        .unwrap_or_default()
-        .into_iter()
-        .next()
-        .unwrap_or_default()
-}
-
 pub fn add_index_sql(
-    database: &str,
+    engine: EngineKind,
+    schema: &str,
     table: &str,
     name: &str,
     columns: &[&str],
     unique: bool,
-) -> String {
+) -> Result<String, DdlError> {
+    if name.trim().is_empty() {
+        return Err(DdlError::EmptyName);
+    }
     let cols = columns
         .iter()
-        .map(|c| format!("`{}`", esc(c)))
+        .map(|c| quote_ident(engine, c))
         .collect::<Vec<_>>()
         .join(", ");
-    let kind = if unique { "UNIQUE INDEX" } else { "INDEX" };
-    format!(
-        "ALTER TABLE `{}`.`{}` ADD {kind} `{}` ({cols})",
-        esc(database),
-        esc(table),
-        esc(name)
-    )
+    let sql = match engine {
+        EngineKind::Mysql | EngineKind::MariaDb => {
+            let kind = if unique { "UNIQUE INDEX" } else { "INDEX" };
+            format!(
+                "ALTER TABLE {} ADD {kind} {} ({cols})",
+                qualify(engine, schema, table),
+                quote_ident(engine, name)
+            )
+        }
+        EngineKind::Postgres | EngineKind::Sqlite => {
+            let unique = if unique { "UNIQUE " } else { "" };
+            format!(
+                "CREATE {unique}INDEX {} ON {} ({cols})",
+                quote_ident(engine, name),
+                qualify(engine, schema, table)
+            )
+        }
+    };
+    Ok(sql)
 }
 
-pub fn drop_index_sql(database: &str, table: &str, name: &str) -> String {
-    if name == "PRIMARY" {
-        format!(
-            "ALTER TABLE `{}`.`{}` DROP PRIMARY KEY",
-            esc(database),
-            esc(table)
-        )
-    } else {
-        format!(
-            "ALTER TABLE `{}`.`{}` DROP INDEX `{}`",
-            esc(database),
-            esc(table),
-            esc(name)
-        )
+pub fn drop_index_sql(
+    engine: EngineKind,
+    schema: &str,
+    table: &str,
+    name: &str,
+    primary: bool,
+    unique_constraint: bool,
+) -> Result<String, DdlError> {
+    if name.trim().is_empty() {
+        return Err(DdlError::EmptyName);
     }
+    let table_name = qualify(engine, schema, table);
+    let sql = match engine {
+        EngineKind::Mysql | EngineKind::MariaDb => {
+            if primary || name == "PRIMARY" {
+                format!("ALTER TABLE {table_name} DROP PRIMARY KEY")
+            } else {
+                format!(
+                    "ALTER TABLE {table_name} DROP INDEX {}",
+                    quote_ident(engine, name)
+                )
+            }
+        }
+        EngineKind::Postgres => {
+            if primary || unique_constraint {
+                format!(
+                    "ALTER TABLE {table_name} DROP CONSTRAINT {}",
+                    quote_ident(engine, name)
+                )
+            } else {
+                format!("DROP INDEX {}", qualify(engine, schema, name))
+            }
+        }
+        EngineKind::Sqlite => {
+            if primary {
+                return Err(DdlError::Unsupported {
+                    engine,
+                    operation: UnsupportedDdl::DropPrimaryKey,
+                });
+            }
+            format!("DROP INDEX {}", quote_ident(engine, name))
+        }
+    };
+    Ok(sql)
 }
 
 pub fn add_foreign_key_sql(
-    database: &str,
+    engine: EngineKind,
+    schema: &str,
     table: &str,
     name: &str,
     columns: &[&str],
@@ -593,123 +616,271 @@ pub fn add_foreign_key_sql(
     ref_columns: &[&str],
     on_update: &str,
     on_delete: &str,
-) -> String {
+) -> Result<String, DdlError> {
+    if name.trim().is_empty() {
+        return Err(DdlError::EmptyName);
+    }
+    if engine == EngineKind::Sqlite {
+        return Err(DdlError::Unsupported {
+            engine,
+            operation: UnsupportedDdl::AddForeignKey,
+        });
+    }
     let cols = columns
         .iter()
-        .map(|c| format!("`{}`", esc(c)))
+        .map(|c| quote_ident(engine, c))
         .collect::<Vec<_>>()
         .join(", ");
     let refs = ref_columns
         .iter()
-        .map(|c| format!("`{}`", esc(c)))
+        .map(|c| quote_ident(engine, c))
         .collect::<Vec<_>>()
         .join(", ");
-    format!(
-        "ALTER TABLE `{}`.`{}` ADD CONSTRAINT `{}` FOREIGN KEY ({cols}) \
-         REFERENCES `{}` ({refs}) ON UPDATE {on_update} ON DELETE {on_delete}",
-        esc(database),
-        esc(table),
-        esc(name),
-        esc(ref_table)
-    )
+    Ok(format!(
+        "ALTER TABLE {} ADD CONSTRAINT {} FOREIGN KEY ({cols}) \
+         REFERENCES {} ({refs}) ON UPDATE {} ON DELETE {}",
+        qualify(engine, schema, table),
+        quote_ident(engine, name),
+        qualify_ref_table(engine, schema, ref_table),
+        on_update.trim(),
+        on_delete.trim()
+    ))
 }
 
 pub fn create_trigger_sql(
-    database: &str,
+    engine: EngineKind,
+    schema: &str,
     name: &str,
     timing: &str,
     event: &str,
     table: &str,
     body: &str,
-) -> String {
-    format!(
-        "CREATE TRIGGER `{}`.`{}` {timing} {event} ON `{}`.`{}` FOR EACH ROW {body}",
-        esc(database),
-        esc(name),
-        esc(database),
-        esc(table)
-    )
-}
-
-pub fn rename_table_sql(database: &str, from: &str, to: &str) -> String {
-    format!(
-        "RENAME TABLE `{}`.`{}` TO `{}`.`{}`",
-        esc(database),
-        esc(from),
-        esc(database),
-        esc(to)
-    )
-}
-
-pub fn create_database_sql(name: &str, charset: Option<&str>, collation: Option<&str>) -> String {
-    let mut sql = format!("CREATE DATABASE `{}`", esc(name));
-    if let Some(cs) = charset.filter(|s| !s.trim().is_empty()) {
-        sql.push_str(&format!(" CHARACTER SET {}", cs.trim()));
+) -> Result<String, DdlError> {
+    if name.trim().is_empty() {
+        return Err(DdlError::EmptyName);
     }
-    if let Some(col) = collation.filter(|s| !s.trim().is_empty()) {
-        sql.push_str(&format!(" COLLATE {}", col.trim()));
+    let timing = timing.trim();
+    let event = event.trim();
+    let sql = match engine {
+        EngineKind::Mysql | EngineKind::MariaDb => format!(
+            "CREATE TRIGGER {} {} {} ON {} FOR EACH ROW {}",
+            qualify(engine, schema, name),
+            timing,
+            event,
+            qualify(engine, schema, table),
+            body.trim()
+        ),
+        EngineKind::Postgres => format!(
+            "CREATE TRIGGER {} {} {} ON {} FOR EACH ROW {}",
+            quote_ident(engine, name),
+            timing,
+            event,
+            qualify(engine, schema, table),
+            postgres_trigger_body(body)
+        ),
+        EngineKind::Sqlite => format!(
+            "CREATE TRIGGER {} {} {} ON {} {}",
+            quote_ident(engine, name),
+            timing,
+            event,
+            qualify(engine, schema, table),
+            sqlite_trigger_body(body)
+        ),
+    };
+    Ok(sql)
+}
+
+pub fn rename_table_sql(engine: EngineKind, schema: &str, from: &str, to: &str) -> String {
+    match engine {
+        EngineKind::Mysql | EngineKind::MariaDb => format!(
+            "RENAME TABLE {} TO {}",
+            qualify(engine, schema, from),
+            qualify(engine, schema, to)
+        ),
+        EngineKind::Postgres | EngineKind::Sqlite => format!(
+            "ALTER TABLE {} RENAME TO {}",
+            qualify(engine, schema, from),
+            quote_ident(engine, to)
+        ),
     }
-    sql
 }
 
-pub fn drop_database_sql(name: &str) -> String {
-    format!("DROP DATABASE `{}`", esc(name))
+pub fn create_database_sql(
+    engine: EngineKind,
+    name: &str,
+    charset: Option<&str>,
+    collation: Option<&str>,
+) -> Result<String, DdlError> {
+    if name.trim().is_empty() {
+        return Err(DdlError::EmptyName);
+    }
+    match engine {
+        EngineKind::Mysql | EngineKind::MariaDb => {
+            let mut sql = format!("CREATE DATABASE {}", quote_ident(engine, name));
+            if let Some(cs) = optional_value(charset) {
+                sql.push_str(" CHARACTER SET ");
+                sql.push_str(&cs);
+            }
+            if let Some(col) = optional_value(collation) {
+                sql.push_str(" COLLATE ");
+                sql.push_str(&col);
+            }
+            Ok(sql)
+        }
+        EngineKind::Postgres => {
+            let mut sql = format!("CREATE DATABASE {}", quote_ident(engine, name));
+            let mut with = Vec::new();
+            if let Some(cs) = optional_value(charset) {
+                with.push(format!("ENCODING {}", quote_string(engine, &cs)));
+            }
+            if let Some(col) = optional_value(collation) {
+                with.push(format!("LC_COLLATE {}", quote_string(engine, &col)));
+                with.push(format!("LC_CTYPE {}", quote_string(engine, &col)));
+            }
+            if !with.is_empty() {
+                sql.push_str(" WITH ");
+                sql.push_str(&with.join(" "));
+            }
+            Ok(sql)
+        }
+        EngineKind::Sqlite => Err(DdlError::Unsupported {
+            engine,
+            operation: UnsupportedDdl::CreateDatabase,
+        }),
+    }
 }
 
-pub fn drop_table_sql(database: &str, table: &str, is_sqlite: bool) -> String {
-    if is_sqlite {
-        format!("DROP TABLE \"{}\"", table.replace('"', "\"\""))
+pub fn drop_database_sql(engine: EngineKind, name: &str) -> Result<String, DdlError> {
+    if name.trim().is_empty() {
+        return Err(DdlError::EmptyName);
+    }
+    if engine == EngineKind::Sqlite {
+        return Err(DdlError::Unsupported {
+            engine,
+            operation: UnsupportedDdl::DropDatabase,
+        });
+    }
+    Ok(format!("DROP DATABASE {}", quote_ident(engine, name)))
+}
+
+pub fn drop_table_sql(engine: EngineKind, schema: &str, table: &str) -> String {
+    format!("DROP TABLE {}", qualify(engine, schema, table))
+}
+
+pub fn truncate_table_sql(engine: EngineKind, schema: &str, table: &str) -> String {
+    let q = qualify(engine, schema, table);
+    if engine == EngineKind::Sqlite {
+        format!("DELETE FROM {q}")
     } else {
-        format!("DROP TABLE `{}`.`{}`", esc(database), esc(table))
+        format!("TRUNCATE TABLE {q}")
     }
 }
 
-pub fn truncate_table_sql(database: &str, table: &str, is_sqlite: bool) -> String {
-    if is_sqlite {
-        format!("DELETE FROM \"{}\"", table.replace('"', "\"\""))
+pub fn drop_column_sql(engine: EngineKind, schema: &str, table: &str, column: &str) -> String {
+    format!(
+        "ALTER TABLE {} DROP COLUMN {}",
+        qualify(engine, schema, table),
+        quote_ident(engine, column)
+    )
+}
+
+pub fn drop_foreign_key_sql(
+    engine: EngineKind,
+    schema: &str,
+    table: &str,
+    constraint: &str,
+) -> Result<String, DdlError> {
+    if engine == EngineKind::Sqlite {
+        return Err(DdlError::Unsupported {
+            engine,
+            operation: UnsupportedDdl::DropForeignKey,
+        });
+    }
+    let keyword = if engine == EngineKind::Postgres {
+        "CONSTRAINT"
     } else {
-        format!("TRUNCATE TABLE `{}`.`{}`", esc(database), esc(table))
+        "FOREIGN KEY"
+    };
+    Ok(format!(
+        "ALTER TABLE {} DROP {keyword} {}",
+        qualify(engine, schema, table),
+        quote_ident(engine, constraint)
+    ))
+}
+
+pub fn drop_trigger_sql(engine: EngineKind, schema: &str, table: &str, trigger: &str) -> String {
+    match engine {
+        EngineKind::Mysql | EngineKind::MariaDb => {
+            format!("DROP TRIGGER {}", qualify(engine, schema, trigger))
+        }
+        EngineKind::Postgres => format!(
+            "DROP TRIGGER {} ON {}",
+            quote_ident(engine, trigger),
+            qualify(engine, schema, table)
+        ),
+        EngineKind::Sqlite => format!("DROP TRIGGER {}", quote_ident(engine, trigger)),
     }
 }
 
-pub fn drop_column_sql(database: &str, table: &str, column: &str) -> String {
-    format!(
-        "ALTER TABLE `{}`.`{}` DROP COLUMN `{}`",
-        esc(database),
-        esc(table),
-        esc(column)
-    )
+pub fn alter_table_comment_sql(
+    engine: EngineKind,
+    schema: &str,
+    table: &str,
+    comment: &str,
+) -> Result<String, DdlError> {
+    match engine {
+        EngineKind::Mysql | EngineKind::MariaDb => Ok(format!(
+            "ALTER TABLE {} COMMENT = {}",
+            qualify(engine, schema, table),
+            quote_string(engine, comment)
+        )),
+        EngineKind::Postgres => Ok(format!(
+            "COMMENT ON TABLE {} IS {}",
+            qualify(engine, schema, table),
+            quote_string(engine, comment)
+        )),
+        EngineKind::Sqlite => Err(DdlError::Unsupported {
+            engine,
+            operation: UnsupportedDdl::TableComment,
+        }),
+    }
 }
 
-pub fn drop_foreign_key_sql(database: &str, table: &str, constraint: &str) -> String {
-    format!(
-        "ALTER TABLE `{}`.`{}` DROP FOREIGN KEY `{}`",
-        esc(database),
-        esc(table),
-        esc(constraint)
-    )
+fn qualify_ref_table(engine: EngineKind, schema: &str, ref_table: &str) -> String {
+    let trimmed = ref_table.trim();
+    if let Some((head, tail)) = trimmed.split_once('.') {
+        if !head.is_empty() && !tail.is_empty() && !tail.contains('.') {
+            return format!(
+                "{}.{}",
+                quote_ident(engine, head),
+                quote_ident(engine, tail)
+            );
+        }
+    }
+    qualify(engine, schema, trimmed)
 }
 
-pub fn drop_trigger_sql(database: &str, trigger: &str, is_sqlite: bool) -> String {
-    if is_sqlite {
-        format!("DROP TRIGGER \"{}\"", trigger.replace('"', "\"\""))
+fn postgres_trigger_body(body: &str) -> String {
+    let trimmed = body.trim();
+    let upper = trimmed.to_ascii_uppercase();
+    if upper.starts_with("EXECUTE ") {
+        trimmed.to_string()
+    } else if upper.starts_with("FUNCTION ") || upper.starts_with("PROCEDURE ") {
+        format!("EXECUTE {trimmed}")
     } else {
-        format!("DROP TRIGGER `{}`.`{}`", esc(database), esc(trigger))
+        format!("EXECUTE FUNCTION {trimmed}")
     }
 }
 
-pub fn alter_table_comment_sql(database: &str, table: &str, comment: &str) -> String {
-    format!(
-        "ALTER TABLE `{}`.`{}` COMMENT = '{}'",
-        esc(database),
-        esc(table),
-        comment.replace('\\', "\\\\").replace('\'', "''")
-    )
+fn sqlite_trigger_body(body: &str) -> String {
+    let trimmed = body.trim();
+    if trimmed.to_ascii_uppercase().starts_with("BEGIN") {
+        trimmed.to_string()
+    } else {
+        format!("BEGIN {trimmed} END")
+    }
 }
 
-fn esc(s: &str) -> String {
-    s.replace('`', "``")
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -972,5 +1143,355 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err, DdlError::SqliteAlterUnsupported);
+    }
+
+    #[test]
+    fn index_sql_is_dialect_specific() {
+        let mysql = add_index_sql(
+            EngineKind::Mysql,
+            "shop",
+            "items",
+            "idx_name",
+            &["name", "sku"],
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            mysql,
+            "ALTER TABLE `shop`.`items` ADD INDEX `idx_name` (`name`, `sku`)"
+        );
+
+        let pg = add_index_sql(
+            EngineKind::Postgres,
+            "public",
+            "items",
+            "idx_name",
+            &["name"],
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            pg,
+            "CREATE UNIQUE INDEX \"idx_name\" ON \"public\".\"items\" (\"name\")"
+        );
+        assert!(!pg.contains("appdb"));
+
+        let sqlite = add_index_sql(
+            EngineKind::Sqlite,
+            "main",
+            "items",
+            "idx_name",
+            &["name"],
+            false,
+        )
+        .unwrap();
+        assert_eq!(sqlite, "CREATE INDEX \"idx_name\" ON \"items\" (\"name\")");
+
+        assert_eq!(
+            drop_index_sql(EngineKind::Mysql, "shop", "items", "PRIMARY", true, false).unwrap(),
+            "ALTER TABLE `shop`.`items` DROP PRIMARY KEY"
+        );
+        assert_eq!(
+            drop_index_sql(EngineKind::Mysql, "shop", "items", "idx_name", false, false).unwrap(),
+            "ALTER TABLE `shop`.`items` DROP INDEX `idx_name`"
+        );
+        assert_eq!(
+            drop_index_sql(
+                EngineKind::Postgres,
+                "public",
+                "items",
+                "items_pkey",
+                true,
+                false
+            )
+            .unwrap(),
+            "ALTER TABLE \"public\".\"items\" DROP CONSTRAINT \"items_pkey\""
+        );
+        assert_eq!(
+            drop_index_sql(
+                EngineKind::Postgres,
+                "public",
+                "items",
+                "idx_name",
+                false,
+                false
+            )
+            .unwrap(),
+            "DROP INDEX \"public\".\"idx_name\""
+        );
+        assert_eq!(
+            drop_index_sql(
+                EngineKind::Sqlite,
+                "main",
+                "items",
+                "idx_name",
+                false,
+                false
+            )
+            .unwrap(),
+            "DROP INDEX \"idx_name\""
+        );
+        assert!(matches!(
+            drop_index_sql(EngineKind::Sqlite, "main", "items", "PRIMARY", true, false),
+            Err(DdlError::Unsupported {
+                engine: EngineKind::Sqlite,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn foreign_key_and_trigger_sql_is_dialect_specific() {
+        let mysql = add_foreign_key_sql(
+            EngineKind::Mysql,
+            "shop",
+            "orders",
+            "fk_customer",
+            &["customer_id"],
+            "customers",
+            &["id"],
+            "CASCADE",
+            "RESTRICT",
+        )
+        .unwrap();
+        assert_eq!(
+            mysql,
+            "ALTER TABLE `shop`.`orders` ADD CONSTRAINT `fk_customer` FOREIGN KEY (`customer_id`) \
+             REFERENCES `shop`.`customers` (`id`) ON UPDATE CASCADE ON DELETE RESTRICT"
+        );
+
+        let pg = add_foreign_key_sql(
+            EngineKind::Postgres,
+            "public",
+            "orders",
+            "fk_customer",
+            &["customer_id"],
+            "sales.customers",
+            &["id"],
+            "CASCADE",
+            "SET NULL",
+        )
+        .unwrap();
+        assert_eq!(
+            pg,
+            "ALTER TABLE \"public\".\"orders\" ADD CONSTRAINT \"fk_customer\" FOREIGN KEY (\"customer_id\") \
+             REFERENCES \"sales\".\"customers\" (\"id\") ON UPDATE CASCADE ON DELETE SET NULL"
+        );
+
+        assert!(matches!(
+            add_foreign_key_sql(
+                EngineKind::Sqlite,
+                "main",
+                "orders",
+                "fk_customer",
+                &["customer_id"],
+                "customers",
+                &["id"],
+                "CASCADE",
+                "CASCADE",
+            ),
+            Err(DdlError::Unsupported {
+                engine: EngineKind::Sqlite,
+                ..
+            })
+        ));
+
+        assert_eq!(
+            drop_foreign_key_sql(EngineKind::Mysql, "shop", "orders", "fk_customer").unwrap(),
+            "ALTER TABLE `shop`.`orders` DROP FOREIGN KEY `fk_customer`"
+        );
+        assert_eq!(
+            drop_foreign_key_sql(EngineKind::Postgres, "public", "orders", "fk_customer").unwrap(),
+            "ALTER TABLE \"public\".\"orders\" DROP CONSTRAINT \"fk_customer\""
+        );
+        assert!(matches!(
+            drop_foreign_key_sql(EngineKind::Sqlite, "main", "orders", "fk_customer"),
+            Err(DdlError::Unsupported {
+                engine: EngineKind::Sqlite,
+                ..
+            })
+        ));
+
+        assert_eq!(
+            create_trigger_sql(
+                EngineKind::Mysql,
+                "shop",
+                "trg_bi",
+                "BEFORE",
+                "INSERT",
+                "items",
+                "SET NEW.sku = UPPER(NEW.sku)",
+            )
+            .unwrap(),
+            "CREATE TRIGGER `shop`.`trg_bi` BEFORE INSERT ON `shop`.`items` FOR EACH ROW SET NEW.sku = UPPER(NEW.sku)"
+        );
+        assert_eq!(
+            create_trigger_sql(
+                EngineKind::Postgres,
+                "public",
+                "trg_bi",
+                "BEFORE",
+                "INSERT",
+                "items",
+                "items_bi()",
+            )
+            .unwrap(),
+            "CREATE TRIGGER \"trg_bi\" BEFORE INSERT ON \"public\".\"items\" FOR EACH ROW EXECUTE FUNCTION items_bi()"
+        );
+        assert_eq!(
+            create_trigger_sql(
+                EngineKind::Sqlite,
+                "main",
+                "trg_bi",
+                "BEFORE",
+                "INSERT",
+                "items",
+                "SELECT 1;",
+            )
+            .unwrap(),
+            "CREATE TRIGGER \"trg_bi\" BEFORE INSERT ON \"items\" BEGIN SELECT 1; END"
+        );
+
+        assert_eq!(
+            drop_trigger_sql(EngineKind::Mysql, "shop", "items", "trg_bi"),
+            "DROP TRIGGER `shop`.`trg_bi`"
+        );
+        assert_eq!(
+            drop_trigger_sql(EngineKind::Postgres, "public", "items", "trg_bi"),
+            "DROP TRIGGER \"trg_bi\" ON \"public\".\"items\""
+        );
+        assert_eq!(
+            drop_trigger_sql(EngineKind::Sqlite, "main", "items", "trg_bi"),
+            "DROP TRIGGER \"trg_bi\""
+        );
+    }
+
+    #[test]
+    fn rename_drop_truncate_and_comment_sql_is_dialect_specific() {
+        assert_eq!(
+            rename_table_sql(EngineKind::Mysql, "shop", "items", "products"),
+            "RENAME TABLE `shop`.`items` TO `shop`.`products`"
+        );
+        assert_eq!(
+            rename_table_sql(EngineKind::Postgres, "public", "items", "products"),
+            "ALTER TABLE \"public\".\"items\" RENAME TO \"products\""
+        );
+        assert_eq!(
+            rename_table_sql(EngineKind::Sqlite, "main", "items", "products"),
+            "ALTER TABLE \"items\" RENAME TO \"products\""
+        );
+
+        assert_eq!(
+            drop_table_sql(EngineKind::Mysql, "shop", "items"),
+            "DROP TABLE `shop`.`items`"
+        );
+        assert_eq!(
+            drop_table_sql(EngineKind::Postgres, "public", "items"),
+            "DROP TABLE \"public\".\"items\""
+        );
+        assert_eq!(
+            drop_table_sql(EngineKind::Sqlite, "main", "items"),
+            "DROP TABLE \"items\""
+        );
+
+        assert_eq!(
+            truncate_table_sql(EngineKind::Mysql, "shop", "items"),
+            "TRUNCATE TABLE `shop`.`items`"
+        );
+        assert_eq!(
+            truncate_table_sql(EngineKind::Postgres, "public", "items"),
+            "TRUNCATE TABLE \"public\".\"items\""
+        );
+        assert_eq!(
+            truncate_table_sql(EngineKind::Sqlite, "main", "items"),
+            "DELETE FROM \"items\""
+        );
+
+        assert_eq!(
+            drop_column_sql(EngineKind::Postgres, "public", "items", "note"),
+            "ALTER TABLE \"public\".\"items\" DROP COLUMN \"note\""
+        );
+
+        assert_eq!(
+            alter_table_comment_sql(EngineKind::Mysql, "shop", "items", "it's fine").unwrap(),
+            "ALTER TABLE `shop`.`items` COMMENT = 'it''s fine'"
+        );
+        assert_eq!(
+            alter_table_comment_sql(EngineKind::Postgres, "public", "items", "catalog").unwrap(),
+            "COMMENT ON TABLE \"public\".\"items\" IS 'catalog'"
+        );
+        assert!(matches!(
+            alter_table_comment_sql(EngineKind::Sqlite, "main", "items", "nope"),
+            Err(DdlError::Unsupported {
+                engine: EngineKind::Sqlite,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn create_and_drop_database_sql_is_dialect_specific() {
+        assert_eq!(
+            create_database_sql(
+                EngineKind::Mysql,
+                "shop",
+                Some("utf8mb4"),
+                Some("utf8mb4_unicode_ci")
+            )
+            .unwrap(),
+            "CREATE DATABASE `shop` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+        );
+        assert_eq!(
+            create_database_sql(EngineKind::Postgres, "appdb", Some("UTF8"), Some("en_US.UTF-8"))
+                .unwrap(),
+            "CREATE DATABASE \"appdb\" WITH ENCODING 'UTF8' LC_COLLATE 'en_US.UTF-8' LC_CTYPE 'en_US.UTF-8'"
+        );
+        assert_eq!(
+            create_database_sql(EngineKind::Postgres, "appdb", None, None).unwrap(),
+            "CREATE DATABASE \"appdb\""
+        );
+        assert!(matches!(
+            create_database_sql(EngineKind::Sqlite, "main", None, None),
+            Err(DdlError::Unsupported {
+                engine: EngineKind::Sqlite,
+                ..
+            })
+        ));
+
+        assert_eq!(
+            drop_database_sql(EngineKind::Mysql, "shop").unwrap(),
+            "DROP DATABASE `shop`"
+        );
+        assert_eq!(
+            drop_database_sql(EngineKind::Postgres, "appdb").unwrap(),
+            "DROP DATABASE \"appdb\""
+        );
+        assert!(matches!(
+            drop_database_sql(EngineKind::Sqlite, "main"),
+            Err(DdlError::Unsupported {
+                engine: EngineKind::Sqlite,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn leftover_helpers_quote_special_characters() {
+        assert_eq!(
+            drop_table_sql(EngineKind::Mysql, "db`name", "tbl`a"),
+            "DROP TABLE `db``name`.`tbl``a`"
+        );
+        assert_eq!(
+            drop_table_sql(EngineKind::Postgres, "pub\"lic", "it\"ems"),
+            "DROP TABLE \"pub\"\"lic\".\"it\"\"ems\""
+        );
+        assert_eq!(
+            qualify(EngineKind::Postgres, "public", "users"),
+            "\"public\".\"users\""
+        );
+        assert_ne!(
+            qualify(EngineKind::Postgres, "public", "users"),
+            qualify(EngineKind::Postgres, "appdb", "users")
+        );
     }
 }

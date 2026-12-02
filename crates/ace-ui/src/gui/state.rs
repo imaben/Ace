@@ -12,7 +12,7 @@ use ace_driver::meta::{
 use ace_driver::result::QueryResult;
 use ace_driver::Connection;
 use ace_io::ExportFormat;
-use ace_sql::{ColumnSpec, DdlCatalog, FilterOp};
+use ace_sql::{ColumnSpec, DdlCatalog};
 use gpui_kit::component::input::{EditorState, InputState, TextareaState};
 use gpui_kit::component::select::{SearchableVec, SelectState};
 use gpui_kit::component::table::TableState;
@@ -22,32 +22,6 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 pub const DEFAULT_PAGE_SIZE: usize = 100;
-
-/// Sequel Ace filter operators for the Content view filter bar.
-pub const FILTER_OPS: &[(&str, FilterOp)] = &[
-    ("=", FilterOp::Eq),
-    ("!=", FilterOp::Neq),
-    (">", FilterOp::Gt),
-    (">=", FilterOp::Gte),
-    ("<", FilterOp::Lt),
-    ("<=", FilterOp::Lte),
-    ("contains", FilterOp::Contains),
-    ("begins with", FilterOp::BeginsWith),
-    ("ends with", FilterOp::EndsWith),
-    ("LIKE", FilterOp::Like),
-    ("NOT LIKE", FilterOp::NotLike),
-    ("IN", FilterOp::In),
-    ("IS NULL", FilterOp::IsNull),
-    ("IS NOT NULL", FilterOp::IsNotNull),
-];
-
-pub fn filter_op_by_label(label: &str) -> FilterOp {
-    FILTER_OPS
-        .iter()
-        .find(|(l, _)| *l == label)
-        .map(|(_, op)| *op)
-        .unwrap_or(FilterOp::Eq)
-}
 
 /// Inputs for the Sequel Ace Connection screen.
 pub struct ConnectionFormInputs {
@@ -116,6 +90,9 @@ pub struct WorkspaceSession {
 
     pub databases: Vec<String>,
     pub current_db: String,
+    /// Object namespace for metadata and DDL. PostgreSQL schema (`public` by
+    /// default), MySQL/MariaDB database, or SQLite `main`.
+    pub current_schema: String,
     pub db_select: Entity<SelectState<SearchableVec<SharedString>>>,
 
     pub objects: Vec<DatabaseObject>,
@@ -173,6 +150,17 @@ pub struct WorkspaceSession {
     pub status: String,
     pub loading: LoadingTracker,
     pub table_load_seq: u64,
+}
+
+impl WorkspaceSession {
+    /// Schema (or MySQL database) used for `list_objects`, `table_meta`, and DDL.
+    pub fn object_schema(&self) -> &str {
+        ace_sql::object_schema(
+            self.info.engine,
+            &self.current_db,
+            Some(&self.current_schema),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,11 +324,28 @@ pub enum ConfirmAction {
     DropDatabase(String),
     DropTable(String),
     TruncateTable(String),
-    DropColumn { table: String, column: String },
-    DropIndex { table: String, index: String },
-    DropForeignKey { table: String, constraint: String },
-    DropTrigger { trigger: String },
-    DeleteRow { table: String, row_ix: usize },
+    DropColumn {
+        table: String,
+        column: String,
+    },
+    DropIndex {
+        table: String,
+        index: String,
+        primary: bool,
+        unique_constraint: bool,
+    },
+    DropForeignKey {
+        table: String,
+        constraint: String,
+    },
+    DropTrigger {
+        table: String,
+        trigger: String,
+    },
+    DeleteRow {
+        table: String,
+        row_ix: usize,
+    },
 }
 
 pub enum ModalState {
@@ -375,9 +380,10 @@ pub enum ModalState {
         null_flags: Vec<bool>,
     },
     AddDatabase {
+        engine_kind: EngineKind,
         name: Entity<InputState>,
-        charset: Entity<InputState>,
-        collation: Entity<InputState>,
+        charset: Entity<SelectState<SearchableVec<SelectOption>>>,
+        collation: Entity<SelectState<SearchableVec<SelectOption>>>,
     },
     AddTable {
         engine_kind: EngineKind,

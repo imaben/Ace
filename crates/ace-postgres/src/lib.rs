@@ -2,9 +2,11 @@
 
 mod connection;
 mod driver;
+mod queries;
 
 pub use connection::PostgresConnection;
 pub use driver::PostgresDriver;
+pub use queries::{DEFAULT_SCHEMA, LIST_OBJECTS_SQL, TABLE_COLUMNS_SQL, TABLE_KEY_CONSTRAINTS_SQL};
 
 use ace_driver::Driver;
 use std::sync::Arc;

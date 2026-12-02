@@ -1,0 +1,1311 @@
+//! Method group extracted from `root.rs` so `AceApp` stays the GPUI entity.
+
+use crate::gui::ddl_form::{
+    charset_options, collation_options, column_from_form, engine_options, table_from_form,
+    type_options, SelectOption,
+};
+use crate::gui::ddl_messages::ddl_error_message;
+use crate::gui::root::{
+    new_input, new_select, new_textarea, read_input_val, read_select, replace_select_items,
+    set_input_placeholder, set_input_val, AceApp,
+};
+use crate::gui::runtime::{exec_single_sql, load_ddl_catalog, tokio_rt};
+use crate::gui::state::{ConfirmAction, LoadingScope, ModalState};
+use crate::i18n::{t, t_str, tf, Msg};
+use ace_core::AceResult;
+use ace_sql::schema::{default_length_for, length_placeholder};
+use ace_sql::{ColumnSpec, DdlError};
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
+use gpui_kit::*;
+
+impl AceApp {
+    pub(crate) fn open_add_database_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let engine_kind = s.info.engine;
+        let catalog = s.ddl_catalog.clone();
+        self._modal_subscriptions.clear();
+
+        let charset = new_select(
+            window,
+            cx,
+            charset_options(&catalog, catalog.default_charset.as_deref(), None),
+            None,
+            true,
+        );
+        let collation = new_select(
+            window,
+            cx,
+            collation_options(
+                &catalog,
+                None,
+                catalog.default_charset.as_deref(),
+                catalog.default_collation.as_deref(),
+                None,
+                true,
+            ),
+            None,
+            true,
+        );
+        let charset_sub = cx.subscribe_in(
+            &charset,
+            window,
+            |this, _, ev: &SelectEvent<SearchableVec<SelectOption>>, window, cx| {
+                let SelectEvent::Confirm(_) = ev;
+                this.refresh_add_database_collations(window, cx);
+            },
+        );
+        self.bind_modal_sub(charset_sub);
+
+        self.modal = Some(ModalState::AddDatabase {
+            engine_kind,
+            name: new_input(window, cx, "", "new_database", false),
+            charset,
+            collation,
+        });
+        self.request_ddl_catalog_refresh(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn refresh_add_database_collations(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let catalog = s.ddl_catalog.clone();
+        let Some(ModalState::AddDatabase {
+            charset, collation, ..
+        }) = self.modal.as_ref()
+        else {
+            return;
+        };
+        let selected = read_select(charset, cx);
+        let inherited = selected.is_empty();
+        let items = collation_options(
+            &catalog,
+            if inherited {
+                None
+            } else {
+                Some(selected.as_str())
+            },
+            catalog.default_charset.as_deref(),
+            catalog.default_collation.as_deref(),
+            None,
+            inherited,
+        );
+        let collation = collation.clone();
+        replace_select_items(&collation, items, None, window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn request_drop_current_database(&mut self, cx: &mut Context<Self>) {
+        let Some(db) = self
+            .active_tab()
+            .session
+            .as_ref()
+            .map(|s| s.current_db.clone())
+            .filter(|d| !d.is_empty())
+        else {
+            return;
+        };
+        self.modal = Some(ModalState::Confirm {
+            title: tf(Msg::DropDatabaseTitle, &[("db", &db)]),
+            message: tf(Msg::DropDatabaseMessage, &[("db", &db)]),
+            confirm_label: t_str(Msg::DropDatabase).to_string(),
+            action: ConfirmAction::DropDatabase(db),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn commit_add_database(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ModalState::AddDatabase {
+            engine_kind,
+            name,
+            charset,
+            collation,
+        }) = self.modal.take()
+        else {
+            return;
+        };
+        self._modal_subscriptions.clear();
+        let db_name = read_input_val(&name, cx).trim().to_string();
+        if db_name.is_empty() {
+            return;
+        }
+        let cs = read_select(&charset, cx);
+        let col = read_select(&collation, cx);
+        let sql = match ace_sql::create_database_sql(engine_kind, &db_name, Some(&cs), Some(&col)) {
+            Ok(sql) => sql,
+            Err(err) => {
+                self.modal = Some(ModalState::Notice {
+                    title: t_str(Msg::CreateDatabase).to_string(),
+                    message: ddl_error_message(&err),
+                });
+                cx.notify();
+                return;
+            }
+        };
+        let tab_id = self.active_tab().id;
+        let Some(s) = self.active_tab_mut().session.as_mut() else {
+            return;
+        };
+        let conn = s.conn.clone();
+        s.loading
+            .begin(LoadingScope::Objects, t_str(Msg::CreatingDatabase));
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let res = tokio_rt()
+                .spawn(async move { exec_single_sql(&conn, &sql).await })
+                .await
+                .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
+            this.update_in(cx, |this, window, cx| {
+                if let Some(s) = this.session_by_tab_mut(tab_id) {
+                    s.loading.end(LoadingScope::Objects);
+                    match res {
+                        Ok(_) => {
+                            s.status = tf(Msg::CreatedDatabase, &[("db", &db_name)]);
+                            this.refresh_databases_and_tables(window, cx);
+                        }
+                        Err(e) => s.status = tf(Msg::CreateDbFailed, &[("error", &e.to_string())]),
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn open_add_table_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let engine_kind = s.info.engine;
+        let catalog = s.ddl_catalog.clone();
+        self._modal_subscriptions.clear();
+
+        let engine = new_select(window, cx, engine_options(&catalog), None, false);
+        let charset = new_select(
+            window,
+            cx,
+            charset_options(&catalog, catalog.default_charset.as_deref(), None),
+            None,
+            true,
+        );
+        let collation = new_select(
+            window,
+            cx,
+            collation_options(
+                &catalog,
+                None,
+                catalog.default_charset.as_deref(),
+                catalog.default_collation.as_deref(),
+                None,
+                true,
+            ),
+            None,
+            true,
+        );
+
+        let charset_sub = cx.subscribe_in(
+            &charset,
+            window,
+            |this, _, ev: &SelectEvent<SearchableVec<SelectOption>>, window, cx| {
+                let SelectEvent::Confirm(_) = ev;
+                this.refresh_add_table_collations(window, cx);
+            },
+        );
+        self.bind_modal_sub(charset_sub);
+
+        self.modal = Some(ModalState::AddTable {
+            engine_kind,
+            name: new_input(window, cx, "", "new_table", false),
+            engine,
+            charset,
+            collation,
+            comment: new_input(window, cx, "", t(Msg::OptionalComment), false),
+        });
+        self.request_ddl_catalog_refresh(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn refresh_add_table_collations(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let catalog = s.ddl_catalog.clone();
+        let Some(ModalState::AddTable {
+            charset, collation, ..
+        }) = self.modal.as_ref()
+        else {
+            return;
+        };
+        let selected = read_select(charset, cx);
+        let inherited = selected.is_empty();
+        let items = collation_options(
+            &catalog,
+            if inherited {
+                None
+            } else {
+                Some(selected.as_str())
+            },
+            catalog.default_charset.as_deref(),
+            catalog.default_collation.as_deref(),
+            None,
+            inherited,
+        );
+        let collation = collation.clone();
+        replace_select_items(&collation, items, None, window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn commit_add_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ModalState::AddTable {
+            engine_kind,
+            name,
+            engine,
+            charset,
+            collation,
+            comment,
+        }) = self.modal.take()
+        else {
+            return;
+        };
+        self._modal_subscriptions.clear();
+        let tbl = read_input_val(&name, cx).trim().to_string();
+        if tbl.is_empty() {
+            return;
+        }
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let spec = table_from_form(
+            engine_kind,
+            s.object_schema().to_string(),
+            tbl.clone(),
+            read_select(&engine, cx),
+            read_select(&charset, cx),
+            read_select(&collation, cx),
+            read_input_val(&comment, cx),
+        );
+        let sqls = match ace_sql::create_table_sqls(&spec) {
+            Ok(sqls) => sqls,
+            Err(e) => {
+                self.set_session_status(
+                    tf(Msg::CreateTableFailed, &[("error", &e.to_string())]),
+                    cx,
+                );
+                return;
+            }
+        };
+        let tab_id = self.active_tab().id;
+        let Some(s) = self.active_tab_mut().session.as_mut() else {
+            return;
+        };
+        let conn = s.conn.clone();
+        s.loading
+            .begin(LoadingScope::Objects, t_str(Msg::CreatingTable));
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let res = tokio_rt()
+                .spawn(async move {
+                    for sql in &sqls {
+                        exec_single_sql(&conn, sql).await?;
+                    }
+                    AceResult::Ok(())
+                })
+                .await
+                .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
+            this.update_in(cx, |this, window, cx| {
+                if let Some(s) = this.session_by_tab_mut(tab_id) {
+                    s.loading.end(LoadingScope::Objects);
+                    match res {
+                        Ok(_) => {
+                            s.status = tf(Msg::CreatedTable, &[("table", &tbl)]);
+                            this.refresh_current_database_objects(window, cx);
+                            this.select_table(tbl, window, cx);
+                        }
+                        Err(e) => {
+                            s.status = tf(Msg::CreateTableFailed, &[("error", &e.to_string())]);
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn open_rename_table_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tbl) = self
+            .active_tab()
+            .session
+            .as_ref()
+            .and_then(|s| s.selected_table.clone())
+        else {
+            return;
+        };
+        self.modal = Some(ModalState::RenameTable {
+            old_name: tbl.clone(),
+            new_name: new_input(window, cx, tbl, t(Msg::NewTableName), false),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn commit_rename_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ModalState::RenameTable { old_name, new_name }) = self.modal.take() else {
+            return;
+        };
+        let new_tbl = read_input_val(&new_name, cx).trim().to_string();
+        if new_tbl.is_empty() || new_tbl == old_name {
+            return;
+        }
+        let tab_id = self.active_tab().id;
+        let Some(s) = self.active_tab_mut().session.as_mut() else {
+            return;
+        };
+        let sql = ace_sql::rename_table_sql(s.info.engine, s.object_schema(), &old_name, &new_tbl);
+        let conn = s.conn.clone();
+        s.loading
+            .begin(LoadingScope::Objects, t_str(Msg::RenamingTable));
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let res = tokio_rt()
+                .spawn(async move { exec_single_sql(&conn, &sql).await })
+                .await
+                .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
+            this.update_in(cx, |this, window, cx| {
+                if let Some(s) = this.session_by_tab_mut(tab_id) {
+                    s.loading.end(LoadingScope::Objects);
+                    match res {
+                        Ok(_) => {
+                            s.status = tf(Msg::RenamedTo, &[("name", &new_tbl)]);
+                            this.refresh_current_database_objects(window, cx);
+                            this.select_table(new_tbl, window, cx);
+                        }
+                        Err(e) => s.status = tf(Msg::RenameFailed, &[("error", &e.to_string())]),
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn request_drop_selected_table(&mut self, cx: &mut Context<Self>) {
+        let Some(tbl) = self
+            .active_tab()
+            .session
+            .as_ref()
+            .and_then(|s| s.selected_table.clone())
+        else {
+            return;
+        };
+        self.modal = Some(ModalState::Confirm {
+            title: tf(Msg::DropTableTitle, &[("table", &tbl)]),
+            message: tf(Msg::DropTableMessage, &[("table", &tbl)]),
+            confirm_label: t_str(Msg::DropTable).to_string(),
+            action: ConfirmAction::DropTable(tbl),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn request_truncate_selected_table(&mut self, cx: &mut Context<Self>) {
+        let Some(tbl) = self
+            .active_tab()
+            .session
+            .as_ref()
+            .and_then(|s| s.selected_table.clone())
+        else {
+            return;
+        };
+        self.modal = Some(ModalState::Confirm {
+            title: tf(Msg::TruncateTableTitle, &[("table", &tbl)]),
+            message: tf(Msg::TruncateTableMessage, &[("table", &tbl)]),
+            confirm_label: t_str(Msg::Truncate).to_string(),
+            action: ConfirmAction::TruncateTable(tbl),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn inherited_table_charset_collation(&self) -> (Option<String>, Option<String>) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return (None, None);
+        };
+        let meta = s.table_meta.as_ref();
+        (
+            meta.and_then(|m| m.charset.clone())
+                .or_else(|| s.ddl_catalog.default_charset.clone()),
+            meta.and_then(|m| m.collation.clone())
+                .or_else(|| s.ddl_catalog.default_collation.clone()),
+        )
+    }
+
+    pub(crate) fn bind_column_form_selects(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        data_type: &Entity<SelectState<SearchableVec<SelectOption>>>,
+        charset: &Entity<SelectState<SearchableVec<SelectOption>>>,
+        length: &Entity<InputState>,
+    ) {
+        let length = length.clone();
+        let type_sub = cx.subscribe_in(
+            data_type,
+            window,
+            move |this, _, ev: &SelectEvent<SearchableVec<SelectOption>>, window, cx| {
+                if let SelectEvent::Confirm(Some(typ)) = ev {
+                    let typ = typ.to_string();
+                    if read_input_val(&length, cx).trim().is_empty() {
+                        if let Some(def) = default_length_for(&typ) {
+                            set_input_val(&length, def, window, cx);
+                        }
+                    }
+                    set_input_placeholder(&length, length_placeholder(&typ), window, cx);
+                    this.refresh_edit_column_collations(window, cx);
+                    cx.notify();
+                }
+            },
+        );
+        self.bind_modal_sub(type_sub);
+        let charset_sub = cx.subscribe_in(
+            charset,
+            window,
+            |this, _, ev: &SelectEvent<SearchableVec<SelectOption>>, window, cx| {
+                let SelectEvent::Confirm(_) = ev;
+                this.refresh_edit_column_collations(window, cx);
+            },
+        );
+        self.bind_modal_sub(charset_sub);
+    }
+
+    pub(crate) fn refresh_edit_column_collations(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let catalog = s.ddl_catalog.clone();
+        let (inherited_cs, inherited_col) = self.inherited_table_charset_collation();
+        let Some(ModalState::EditColumn {
+            charset, collation, ..
+        }) = self.modal.as_ref()
+        else {
+            return;
+        };
+        let selected = read_select(charset, cx);
+        let inherited = selected.is_empty();
+        let items = collation_options(
+            &catalog,
+            if inherited {
+                None
+            } else {
+                Some(selected.as_str())
+            },
+            inherited_cs.as_deref(),
+            inherited_col.as_deref(),
+            None,
+            inherited,
+        );
+        let collation = collation.clone();
+        replace_select_items(&collation, items, None, window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn open_column_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        table: String,
+        existing: Option<ColumnSpec>,
+    ) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let engine_kind = s.info.engine;
+        let catalog = s.ddl_catalog.clone();
+        let (inherited_cs, inherited_col) = self.inherited_table_charset_collation();
+        self._modal_subscriptions.clear();
+
+        let editing_old_name = existing.as_ref().map(|c| c.name.clone());
+        let current_type = existing
+            .as_ref()
+            .map(|c| c.data_type.clone())
+            .unwrap_or_else(|| "VARCHAR".into());
+        let type_items = type_options(engine_kind, &current_type);
+        let data_type = new_select(window, cx, type_items, Some(current_type.as_str()), true);
+
+        let explicit_charset = existing.as_ref().and_then(|c| c.charset.clone());
+        let charset_items = charset_options(
+            &catalog,
+            inherited_cs.as_deref(),
+            explicit_charset.as_deref(),
+        );
+        let charset = new_select(window, cx, charset_items, explicit_charset.as_deref(), true);
+        let charset_is_inherited = explicit_charset.is_none();
+        let explicit_collation = existing.as_ref().and_then(|c| c.collation.clone());
+        let collation_items = collation_options(
+            &catalog,
+            explicit_charset.as_deref(),
+            inherited_cs.as_deref(),
+            inherited_col.as_deref(),
+            explicit_collation.as_deref(),
+            charset_is_inherited,
+        );
+        let collation = new_select(
+            window,
+            cx,
+            collation_items,
+            explicit_collation.as_deref(),
+            true,
+        );
+
+        let length_val = existing
+            .as_ref()
+            .and_then(|c| c.length.clone())
+            .or_else(|| {
+                if existing.is_none() {
+                    default_length_for(&current_type).map(|s| s.to_string())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default();
+        let length = new_input(
+            window,
+            cx,
+            length_val,
+            length_placeholder(&current_type),
+            false,
+        );
+        self.bind_column_form_selects(window, cx, &data_type, &charset, &length);
+
+        let spec = existing.clone();
+        self.modal = Some(ModalState::EditColumn {
+            table,
+            editing_old_name,
+            original: existing.clone(),
+            engine_kind,
+            name: new_input(
+                window,
+                cx,
+                spec.as_ref().map(|c| c.name.as_str()).unwrap_or(""),
+                "column_name",
+                false,
+            ),
+            data_type,
+            custom_type: new_input(window, cx, "", t(Msg::CustomType), false),
+            length,
+            charset,
+            collation,
+            default_val: new_input(
+                window,
+                cx,
+                spec.as_ref()
+                    .and_then(|c| c.default.clone())
+                    .unwrap_or_default(),
+                t(Msg::OptionalDefault),
+                false,
+            ),
+            comment: new_input(
+                window,
+                cx,
+                spec.as_ref()
+                    .and_then(|c| c.comment.clone())
+                    .unwrap_or_default(),
+                t(Msg::OptionalComment),
+                false,
+            ),
+            nullable: spec.as_ref().map(|c| c.nullable).unwrap_or(true),
+            auto_increment: spec.as_ref().map(|c| c.auto_increment).unwrap_or(false),
+            unsigned: spec.as_ref().map(|c| c.unsigned).unwrap_or(false),
+            zerofill: spec.as_ref().map(|c| c.zerofill).unwrap_or(false),
+            on_update: spec
+                .as_ref()
+                .map(|c| c.on_update_current_timestamp)
+                .unwrap_or(false),
+            primary_key: spec.as_ref().map(|c| c.primary_key).unwrap_or(false),
+        });
+        self.request_ddl_catalog_refresh(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn open_add_column_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(table) = self
+            .active_tab()
+            .session
+            .as_ref()
+            .and_then(|s| s.selected_table.clone())
+        else {
+            return;
+        };
+        self.open_column_modal(window, cx, table, None);
+    }
+
+    pub(crate) fn open_edit_selected_column_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let engine = s.info.engine;
+        let Some(table) = s.selected_table.clone() else {
+            return;
+        };
+        let Some(row_ix) = s.selected_structure_row else {
+            self.set_session_status(t_str(Msg::SelectAColumnRowFirst), cx);
+            return;
+        };
+        let Some(col) = s
+            .table_meta
+            .as_ref()
+            .and_then(|m| m.columns.get(row_ix))
+            .cloned()
+        else {
+            return;
+        };
+        let spec = ColumnSpec::from_meta(engine, &col);
+        self.open_column_modal(window, cx, table, Some(spec));
+    }
+
+    pub(crate) fn commit_edit_column(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ModalState::EditColumn {
+            table,
+            editing_old_name,
+            original,
+            engine_kind,
+            name,
+            data_type,
+            custom_type,
+            length,
+            charset,
+            collation,
+            default_val,
+            comment,
+            nullable,
+            auto_increment,
+            unsigned,
+            zerofill,
+            on_update,
+            primary_key,
+        }) = self.modal.take()
+        else {
+            return;
+        };
+        self._modal_subscriptions.clear();
+        let spec = column_from_form(
+            engine_kind,
+            read_input_val(&name, cx),
+            read_select(&data_type, cx),
+            read_input_val(&custom_type, cx),
+            read_input_val(&length, cx),
+            read_select(&charset, cx),
+            read_select(&collation, cx),
+            read_input_val(&default_val, cx),
+            read_input_val(&comment, cx),
+            nullable,
+            auto_increment,
+            unsigned,
+            zerofill,
+            on_update,
+            primary_key,
+        );
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let sqls = if let Some(old) = editing_old_name {
+            match ace_sql::change_column_sqls(
+                engine_kind,
+                s.object_schema(),
+                &table,
+                &old,
+                original.as_ref(),
+                &spec,
+            ) {
+                Ok(sqls) => sqls,
+                Err(DdlError::SqliteAlterUnsupported) => {
+                    self.modal = Some(ModalState::Notice {
+                        title: t_str(Msg::SaveColumn).to_string(),
+                        message: t_str(Msg::SqliteCannotModifyColumn).to_string(),
+                    });
+                    cx.notify();
+                    return;
+                }
+                Err(e) => {
+                    self.set_session_status(tf(Msg::SqlError, &[("error", &e.to_string())]), cx);
+                    return;
+                }
+            }
+        } else {
+            match ace_sql::add_column_sqls(engine_kind, s.object_schema(), &table, &spec) {
+                Ok(sqls) => sqls,
+                Err(e) => {
+                    self.set_session_status(tf(Msg::SqlError, &[("error", &e.to_string())]), cx);
+                    return;
+                }
+            }
+        };
+        if sqls.is_empty() {
+            return;
+        }
+        self.exec_ddl_sqls(sqls, t_str(Msg::ColumnSaved), window, cx);
+    }
+
+    pub(crate) fn request_drop_selected_column(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let Some(table) = s.selected_table.clone() else {
+            return;
+        };
+        let Some(row_ix) = s.selected_structure_row else {
+            self.set_session_status(t_str(Msg::SelectAColumnFirst), cx);
+            return;
+        };
+        let Some(col) = s
+            .table_meta
+            .as_ref()
+            .and_then(|m| m.columns.get(row_ix))
+            .map(|c| c.name.clone())
+        else {
+            return;
+        };
+        self.modal = Some(ModalState::Confirm {
+            title: tf(Msg::DropColumnTitle, &[("column", &col)]),
+            message: tf(
+                Msg::DropColumnMessage,
+                &[("column", &col), ("table", &table)],
+            ),
+            confirm_label: t_str(Msg::DropColumn).to_string(),
+            action: ConfirmAction::DropColumn { table, column: col },
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn open_add_index_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(table) = self
+            .active_tab()
+            .session
+            .as_ref()
+            .and_then(|s| s.selected_table.clone())
+        else {
+            return;
+        };
+        self.modal = Some(ModalState::AddIndex {
+            table,
+            name: new_input(window, cx, "", "idx_column", false),
+            columns: new_input(window, cx, "", "col1, col2", false),
+            unique: false,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn commit_add_index(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ModalState::AddIndex {
+            table,
+            name,
+            columns,
+            unique,
+        }) = self.modal.take()
+        else {
+            return;
+        };
+        let idx_name = read_input_val(&name, cx).trim().to_string();
+        let cols_raw = read_input_val(&columns, cx);
+        let cols: Vec<&str> = cols_raw
+            .split(',')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if idx_name.is_empty() || cols.is_empty() {
+            return;
+        }
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let sql = match ace_sql::add_index_sql(
+            s.info.engine,
+            s.object_schema(),
+            &table,
+            &idx_name,
+            &cols,
+            unique,
+        ) {
+            Ok(sql) => sql,
+            Err(err) => {
+                self.modal = Some(ModalState::Notice {
+                    title: t_str(Msg::IndexAdded).to_string(),
+                    message: ddl_error_message(&err),
+                });
+                cx.notify();
+                return;
+            }
+        };
+        self.exec_ddl_and_reload_table(sql, t_str(Msg::IndexAdded), window, cx);
+    }
+
+    pub(crate) fn request_drop_selected_index(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let Some(table) = s.selected_table.clone() else {
+            return;
+        };
+        let Some(row_ix) = s.selected_index_row else {
+            self.set_session_status(t_str(Msg::SelectAnIndexFirst), cx);
+            return;
+        };
+        let Some(idx) = s.table_meta.as_ref().and_then(|m| m.indexes.get(row_ix)) else {
+            return;
+        };
+        let idx_name = idx.name.clone();
+        let primary = idx.primary;
+        let unique_constraint = idx.unique && !idx.index_type.eq_ignore_ascii_case("INDEX");
+        self.modal = Some(ModalState::Confirm {
+            title: tf(Msg::DropIndexTitle, &[("name", &idx_name)]),
+            message: tf(
+                Msg::DropIndexMessage,
+                &[("name", &idx_name), ("table", &table)],
+            ),
+            confirm_label: t_str(Msg::DropIndex).to_string(),
+            action: ConfirmAction::DropIndex {
+                table,
+                index: idx_name,
+                primary,
+                unique_constraint,
+            },
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn open_add_foreign_key_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(table) = self
+            .active_tab()
+            .session
+            .as_ref()
+            .and_then(|s| s.selected_table.clone())
+        else {
+            return;
+        };
+        self.modal = Some(ModalState::AddForeignKey {
+            table: table.clone(),
+            name: new_input(window, cx, format!("fk_{table}_"), "fk_name", false),
+            column: new_input(window, cx, "", "user_id", false),
+            ref_table: new_input(window, cx, "", "users", false),
+            ref_column: new_input(window, cx, "id", "id", false),
+            on_update: new_input(
+                window,
+                cx,
+                "RESTRICT",
+                "RESTRICT / CASCADE / SET NULL",
+                false,
+            ),
+            on_delete: new_input(
+                window,
+                cx,
+                "RESTRICT",
+                "RESTRICT / CASCADE / SET NULL",
+                false,
+            ),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn commit_add_foreign_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ModalState::AddForeignKey {
+            table,
+            name,
+            column,
+            ref_table,
+            ref_column,
+            on_update,
+            on_delete,
+        }) = self.modal.take()
+        else {
+            return;
+        };
+        let cname = read_input_val(&name, cx).trim().to_string();
+        let col_raw = read_input_val(&column, cx);
+        let rtbl = read_input_val(&ref_table, cx).trim().to_string();
+        let rcol_raw = read_input_val(&ref_column, cx);
+        let upd = read_input_val(&on_update, cx);
+        let del = read_input_val(&on_delete, cx);
+        let cols: Vec<&str> = col_raw
+            .split(',')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let rcols: Vec<&str> = rcol_raw
+            .split(',')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if cname.is_empty() || cols.is_empty() || rtbl.is_empty() || rcols.is_empty() {
+            return;
+        }
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let sql = match ace_sql::add_foreign_key_sql(
+            s.info.engine,
+            s.object_schema(),
+            &table,
+            &cname,
+            &cols,
+            &rtbl,
+            &rcols,
+            if upd.trim().is_empty() {
+                "RESTRICT"
+            } else {
+                upd.trim()
+            },
+            if del.trim().is_empty() {
+                "RESTRICT"
+            } else {
+                del.trim()
+            },
+        ) {
+            Ok(sql) => sql,
+            Err(err) => {
+                self.modal = Some(ModalState::Notice {
+                    title: t_str(Msg::ForeignKeyAdded).to_string(),
+                    message: ddl_error_message(&err),
+                });
+                cx.notify();
+                return;
+            }
+        };
+        self.exec_ddl_and_reload_table(sql, t_str(Msg::ForeignKeyAdded), window, cx);
+    }
+
+    pub(crate) fn request_drop_selected_relation(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let Some(table) = s.selected_table.clone() else {
+            return;
+        };
+        let Some(row_ix) = s.selected_relation_row else {
+            self.set_session_status(t_str(Msg::SelectAForeignKeyFirst), cx);
+            return;
+        };
+        let Some(fk_name) = s
+            .table_meta
+            .as_ref()
+            .and_then(|m| m.foreign_keys.get(row_ix))
+            .map(|f| f.name.clone())
+        else {
+            return;
+        };
+        self.modal = Some(ModalState::Confirm {
+            title: tf(Msg::DropForeignKeyTitle, &[("name", &fk_name)]),
+            message: tf(
+                Msg::DropForeignKeyMessage,
+                &[("name", &fk_name), ("table", &table)],
+            ),
+            confirm_label: t_str(Msg::DropForeignKey).to_string(),
+            action: ConfirmAction::DropForeignKey {
+                table,
+                constraint: fk_name,
+            },
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn open_add_trigger_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(table) = self
+            .active_tab()
+            .session
+            .as_ref()
+            .and_then(|s| s.selected_table.clone())
+        else {
+            return;
+        };
+        self.modal = Some(ModalState::AddTrigger {
+            table: table.clone(),
+            name: new_input(window, cx, format!("trg_{table}_"), "trigger_name", false),
+            timing: "BEFORE".into(),
+            event: "INSERT".into(),
+            body: new_textarea(window, cx, "BEGIN\n  -- trigger body\nEND", "BEGIN ... END"),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn commit_add_trigger(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ModalState::AddTrigger {
+            table,
+            name,
+            timing,
+            event,
+            body,
+        }) = self.modal.take()
+        else {
+            return;
+        };
+        let tname = read_input_val(&name, cx).trim().to_string();
+        let stmt = body.read(cx).value().to_string();
+        if tname.is_empty() || stmt.trim().is_empty() {
+            return;
+        }
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let sql = match ace_sql::create_trigger_sql(
+            s.info.engine,
+            s.object_schema(),
+            &tname,
+            &timing,
+            &event,
+            &table,
+            &stmt,
+        ) {
+            Ok(sql) => sql,
+            Err(err) => {
+                self.modal = Some(ModalState::Notice {
+                    title: t_str(Msg::TriggerCreated).to_string(),
+                    message: ddl_error_message(&err),
+                });
+                cx.notify();
+                return;
+            }
+        };
+        self.exec_ddl_and_reload_table(sql, t_str(Msg::TriggerCreated), window, cx);
+    }
+
+    pub(crate) fn request_drop_selected_trigger(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let Some(row_ix) = s.selected_trigger_row else {
+            self.set_session_status(t_str(Msg::SelectATriggerFirst), cx);
+            return;
+        };
+        let Some(table) = s.selected_table.clone() else {
+            return;
+        };
+        let Some(trigger) = s.triggers.get(row_ix).map(|t| t.name.clone()) else {
+            return;
+        };
+        self.modal = Some(ModalState::Confirm {
+            title: tf(Msg::DropTriggerTitle, &[("name", &trigger)]),
+            message: tf(Msg::DropTriggerMessage, &[("name", &trigger)]),
+            confirm_label: t_str(Msg::DropTrigger).to_string(),
+            action: ConfirmAction::DropTrigger { table, trigger },
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn save_table_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let Some(table) = s.selected_table.clone() else {
+            return;
+        };
+        let comment = read_input_val(&s.table_comment_input, cx);
+        let sql = match ace_sql::alter_table_comment_sql(
+            s.info.engine,
+            s.object_schema(),
+            &table,
+            &comment,
+        ) {
+            Ok(sql) => sql,
+            Err(err) => {
+                self.modal = Some(ModalState::Notice {
+                    title: t_str(Msg::UpdatedTableComment).to_string(),
+                    message: ddl_error_message(&err),
+                });
+                cx.notify();
+                return;
+            }
+        };
+        self.exec_ddl_and_reload_table(sql, t_str(Msg::UpdatedTableComment), window, cx);
+    }
+
+    pub(crate) fn run_table_maintenance(
+        &mut self,
+        op: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let Some(table) = s.selected_table.clone() else {
+            return;
+        };
+        let sql = format!(
+            "{op} {}",
+            s.conn
+                .dialect()
+                .qualified_name(Some(s.object_schema()), &table)
+        );
+        self.exec_ddl_and_reload_table(sql, op, window, cx);
+    }
+
+    pub(crate) fn request_ddl_catalog_refresh(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab_id = self.active_tab().id;
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let conn = s.raw_conn.clone();
+        let engine = s.info.engine;
+        cx.spawn_in(window, async move |this, cx| {
+            let catalog = tokio_rt()
+                .spawn(async move { load_ddl_catalog(&conn, engine).await })
+                .await
+                .unwrap_or_else(|_| ace_sql::DdlCatalog::fallback(engine));
+            this.update_in(cx, |this, window, cx| {
+                if let Some(s) = this.session_by_tab_mut(tab_id) {
+                    s.ddl_catalog = catalog;
+                }
+                this.rebind_open_ddl_form_catalog(window, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn rebind_open_ddl_form_catalog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.modal.as_ref() {
+            Some(ModalState::AddTable { .. }) => self.refresh_add_table_collations(window, cx),
+            Some(ModalState::AddDatabase { .. }) => self.refresh_add_database_selects(window, cx),
+            Some(ModalState::EditColumn { .. }) => self.refresh_edit_column_collations(window, cx),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn refresh_add_database_selects(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let catalog = s.ddl_catalog.clone();
+        let Some(ModalState::AddDatabase {
+            charset, collation, ..
+        }) = self.modal.as_ref()
+        else {
+            return;
+        };
+        let charset_val = read_select(charset, cx);
+        let collation_val = read_select(collation, cx);
+        let charset = charset.clone();
+        let collation = collation.clone();
+        let extra = (!charset_val.is_empty()).then_some(charset_val.as_str());
+        replace_select_items(
+            &charset,
+            charset_options(&catalog, catalog.default_charset.as_deref(), extra),
+            Some(&charset_val),
+            window,
+            cx,
+        );
+        let inherited = charset_val.is_empty();
+        let items = collation_options(
+            &catalog,
+            if inherited {
+                None
+            } else {
+                Some(charset_val.as_str())
+            },
+            catalog.default_charset.as_deref(),
+            catalog.default_collation.as_deref(),
+            if collation_val.is_empty() {
+                None
+            } else {
+                Some(collation_val.as_str())
+            },
+            inherited,
+        );
+        replace_select_items(&collation, items, Some(&collation_val), window, cx);
+    }
+
+    pub(crate) fn exec_ddl_and_reload_table(
+        &mut self,
+        sql: String,
+        ok_msg: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.exec_ddl_sqls(vec![sql], ok_msg, window, cx);
+    }
+
+    pub(crate) fn exec_ddl_sqls(
+        &mut self,
+        sqls: Vec<String>,
+        ok_msg: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab_id = self.active_tab().id;
+        let Some(s) = self.active_tab_mut().session.as_mut() else {
+            return;
+        };
+        let conn = s.conn.clone();
+        s.loading
+            .begin(LoadingScope::Structure, t_str(Msg::ApplyingSchemaChange));
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let res = tokio_rt()
+                .spawn(async move {
+                    for sql in &sqls {
+                        exec_single_sql(&conn, sql).await?;
+                    }
+                    AceResult::Ok(())
+                })
+                .await
+                .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
+            this.update_in(cx, |this, window, cx| {
+                if let Some(s) = this.session_by_tab_mut(tab_id) {
+                    s.loading.end(LoadingScope::Structure);
+                    match res {
+                        Ok(_) => {
+                            s.status = ok_msg.into();
+                            this.reload_selected_table(window, cx);
+                        }
+                        Err(e) => s.status = tf(Msg::SqlError, &[("error", &e.to_string())]),
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // ─── Confirm Modal Executor ─────────────────────────────────────────────
+}

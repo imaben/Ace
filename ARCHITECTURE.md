@@ -1,16 +1,27 @@
 # Ace Architecture
 
 ```
-ace-app  →  ace-ui (view-models + GPUI shell hook)
-         →  ace-mcp / ace-bundle / ace-io / ace-store / ace-net
-         →  ace-driver ← ace-mysql | ace-postgres | ace-sqlite
-         →  ace-sql / ace-core
+ace-app  ->  ace-ui (GPUI desktop app)
+         ->  ace-mcp / ace-bundle / ace-io / ace-store / ace-net
+         ->  ace-driver <- ace-mysql | ace-postgres | ace-sqlite
+         ->  ace-sql / ace-core
 ```
+
+The crate layout is stable. New engines should implement `ace-driver` and
+extend the dialect-aware helpers in `ace-sql`; do not add a per-engine UI crate.
 
 ## Session model
 
-Each workspace tab owns a `SessionTab` (UI) backed by `Arc<dyn Connection>`.
-All DB I/O runs on Tokio; the shell / future GPUI layer only mutates view state.
+Each main window can hold several `WorkspaceTab`s. A tab is either a connection
+form (`ConnectionDraft`) or a live `WorkspaceSession` backed by
+`Arc<dyn Connection>`. All database I/O runs on Tokio; the GPUI layer mutates
+view state when those tasks complete.
+
+`WorkspaceSession.current_db` is the connected database (`datname` on
+PostgreSQL). `WorkspaceSession.current_schema` is the object namespace used for
+metadata, DDL qualification, and autocomplete: a MySQL/MariaDB database, the
+PostgreSQL schema (`public` by default), or SQLite `main`. Switching database
+uses `USE` on MySQL/MariaDB and opens a new connection on PostgreSQL.
 
 ## Driver contract
 
@@ -21,7 +32,14 @@ All DB I/O runs on Tokio; the shell / future GPUI layer only mutates view state.
 - process list, variables, users
 - capability flags via `Dialect`
 
-UI never concatenates SQL; it asks `Dialect` or `ace-sql::ddl`.
+UI never concatenates SQL; it asks `Dialect` or `ace-sql::ddl`. Table and
+column forms are described by `ace-sql::schema` and rendered by the GUI;
+remaining structure statements (indexes, foreign keys, triggers, rename,
+drop/truncate, create/drop database, comments) are also generated per
+`EngineKind`.
+
+For PostgreSQL, `list_objects` / `table_meta` take a schema, not a database
+name.
 
 ## Compatibility
 
@@ -32,5 +50,7 @@ UI never concatenates SQL; it asks `Dialect` or `ace-sql::ddl`.
 
 ## Current UI surface
 
-Interactive CLI shell (`ace connect <url>`) drives the same `AppState` as the
-planned GPUI window. See `ace-ui::gpui_shell`.
+The desktop app is a GPUI window (`ace-ui::gui`) with a connection screen and a
+multi-tab workspace (structure, content, query, and related tools). An
+interactive CLI shell (`ace connect <url>`) still exists beside it and uses
+`ace-ui::views` plus `AppState`; that stack is not the GUI session model.

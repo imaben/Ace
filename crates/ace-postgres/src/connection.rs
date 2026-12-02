@@ -13,6 +13,8 @@ use tokio::sync::Mutex;
 use tokio_postgres::{Client, NoTls, Row};
 use uuid::Uuid;
 
+use crate::queries::{LIST_OBJECTS_SQL, TABLE_COLUMNS_SQL, TABLE_KEY_CONSTRAINTS_SQL};
+
 pub struct PostgresConnection {
     id: Uuid,
     info: ConnectionInfo,
@@ -157,11 +159,7 @@ impl Connection for PostgresConnection {
     async fn list_objects(&self, schema: &str) -> AceResult<Vec<DatabaseObject>> {
         let client = self.client.lock().await;
         let rows = client
-            .query(
-                "SELECT table_name, table_type FROM information_schema.tables \
-                 WHERE table_schema = $1 ORDER BY 1",
-                &[&schema],
-            )
+            .query(LIST_OBJECTS_SQL, &[&schema])
             .await
             .map_err(|e| AceError::Query(e.to_string()))?;
         Ok(rows
@@ -189,10 +187,7 @@ impl Connection for PostgresConnection {
     async fn table_meta(&self, schema: &str, table: &str) -> AceResult<TableMeta> {
         let client = self.client.lock().await;
         let rows = client
-            .query(
-                "SELECT column_name, data_type, is_nullable, column_default, ordinal_position,                  character_maximum_length, numeric_precision, numeric_scale, collation_name,                  is_identity, identity_generation, datetime_precision, udt_name                  FROM information_schema.columns                  WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position",
-                &[&schema, &table],
-            )
+            .query(TABLE_COLUMNS_SQL, &[&schema, &table])
             .await
             .map_err(|e| AceError::Query(e.to_string()))?;
         let mut columns: Vec<ColumnMeta> = rows
@@ -284,10 +279,7 @@ impl Connection for PostgresConnection {
             .collect();
 
         let key_rows = client
-            .query(
-                "SELECT tc.constraint_name, tc.constraint_type, kcu.column_name, kcu.ordinal_position                  FROM information_schema.table_constraints tc                  JOIN information_schema.key_column_usage kcu                    ON tc.constraint_schema = kcu.constraint_schema                   AND tc.constraint_name = kcu.constraint_name                   AND tc.table_schema = kcu.table_schema                   AND tc.table_name = kcu.table_name                  WHERE tc.table_schema = $1 AND tc.table_name = $2                    AND tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE')                  ORDER BY tc.constraint_type, tc.constraint_name, kcu.ordinal_position",
-                &[&schema, &table],
-            )
+            .query(TABLE_KEY_CONSTRAINTS_SQL, &[&schema, &table])
             .await
             .map_err(|e| AceError::Query(e.to_string()))?;
 

@@ -41,6 +41,7 @@ impl From<&ColumnMeta> for ColumnHint {
 #[derive(Debug, Clone, Default)]
 pub struct SchemaSnapshot {
     pub current_db: String,
+    pub current_schema: String,
     pub databases: Vec<String>,
     pub tables: Vec<(String, ObjectKind)>,
     /// table_name -> columns
@@ -61,12 +62,18 @@ impl SchemaCatalog {
         self.inner.write().databases = databases;
     }
 
-    pub fn set_objects(&self, current_db: String, objects: &[DatabaseObject]) {
+    pub fn set_objects(
+        &self,
+        current_db: String,
+        current_schema: String,
+        objects: &[DatabaseObject],
+    ) {
         let mut g = self.inner.write();
-        if g.current_db != current_db {
+        if g.current_db != current_db || g.current_schema != current_schema {
             g.columns.clear();
         }
         g.current_db = current_db;
+        g.current_schema = current_schema;
         g.tables = objects.iter().map(|o| (o.name.clone(), o.kind)).collect();
     }
 
@@ -308,6 +315,20 @@ fn extract_referenced_tables(
     (tables, aliases)
 }
 
+fn qualifies_object_namespace(schema: &SchemaSnapshot, qual: &str) -> bool {
+    if !schema.current_schema.is_empty() && schema.current_schema.eq_ignore_ascii_case(qual) {
+        return true;
+    }
+    // MySQL/MariaDB: schema and database are the same namespace.
+    schema
+        .current_schema
+        .eq_ignore_ascii_case(&schema.current_db)
+        && schema
+            .databases
+            .iter()
+            .any(|d| d.eq_ignore_ascii_case(qual))
+}
+
 fn compute_completions(
     full_sql: &str,
     offset: usize,
@@ -386,11 +407,7 @@ fn compute_completions(
                     );
                 }
             }
-        } else if schema
-            .databases
-            .iter()
-            .any(|d| d.to_lowercase() == qual_lower)
-        {
+        } else if qualifies_object_namespace(schema, qual) {
             for (tbl, kind) in &schema.tables {
                 let detail = object_kind_label(*kind).to_string();
                 push_item(
@@ -481,7 +498,7 @@ fn compute_completions(
         }
     }
 
-    // Databases
+    // Databases and the current object schema (PostgreSQL `public`, etc.)
     for db in &schema.databases {
         push_item(
             t_db,
@@ -489,6 +506,20 @@ fn compute_completions(
             db.clone(),
             CompletionItemKind::MODULE,
             t_str(Msg::CompletionDatabase).to_string(),
+        );
+    }
+    if !schema.current_schema.is_empty()
+        && schema
+            .databases
+            .iter()
+            .all(|d| !d.eq_ignore_ascii_case(&schema.current_schema))
+    {
+        push_item(
+            t_db,
+            schema.current_schema.clone(),
+            schema.current_schema.clone(),
+            CompletionItemKind::MODULE,
+            t_str(Msg::CompletionSchema).to_string(),
         );
     }
 
@@ -760,6 +791,7 @@ mod tests {
         );
         SchemaSnapshot {
             current_db: "shop".into(),
+            current_schema: "shop".into(),
             databases: vec!["shop".into(), "analytics".into()],
             tables: vec![
                 ("users".into(), ObjectKind::Table),
@@ -826,6 +858,50 @@ mod tests {
         assert_eq!(
             items.first().map(|i| i.label.as_str()),
             Some("total_amount")
+        );
+    }
+
+    #[test]
+    fn suggests_tables_after_postgres_schema_dot_not_datname() {
+        let mut schema = sample_schema();
+        schema.current_db = "appdb".into();
+        schema.current_schema = "public".into();
+        schema.databases = vec!["appdb".into(), "postgres".into()];
+
+        let sql = "SELECT * FROM public.";
+        let (fs, qual, frag) = extract_token_context(sql, sql.len());
+        assert_eq!(qual.as_deref(), Some("public"));
+        let items = compute_completions(
+            sql,
+            sql.len(),
+            fs,
+            qual.as_deref(),
+            &frag,
+            lsp_types::Range::default(),
+            &schema,
+        );
+        let labels: Vec<_> = items.iter().map(|i| i.label.as_str()).collect();
+        assert!(labels.contains(&"users"), "{labels:?}");
+        assert!(labels.contains(&"orders"), "{labels:?}");
+
+        let sql = "SELECT * FROM appdb.";
+        let (fs, qual, frag) = extract_token_context(sql, sql.len());
+        assert_eq!(qual.as_deref(), Some("appdb"));
+        let items = compute_completions(
+            sql,
+            sql.len(),
+            fs,
+            qual.as_deref(),
+            &frag,
+            lsp_types::Range::default(),
+            &schema,
+        );
+        assert!(
+            items
+                .iter()
+                .all(|i| i.label != "users" && i.label != "orders"),
+            "datname should not list schema tables: {:?}",
+            items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>()
         );
     }
 }
