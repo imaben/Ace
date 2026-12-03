@@ -1035,16 +1035,23 @@ pub fn expand_home(path: &str) -> String {
 pub fn expand_home_in(path: &str, home: Option<PathBuf>) -> String {
     let rest = if path == "~" {
         Some("")
-    } else if let Some(rest) = path.strip_prefix("~/") {
-        Some(rest)
-    } else if let Some(rest) = path.strip_prefix("~\\") {
-        Some(rest)
     } else {
-        None
+        path.strip_prefix("~/")
+            .or_else(|| path.strip_prefix("~\\"))
     };
     match (rest, home) {
         (Some(""), Some(home)) => home.to_string_lossy().into_owned(),
-        (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
+        (Some(rest), Some(home)) => {
+            // Split on both slash styles so Windows-style remainders
+            // after ~ expand correctly on Unix as well as Windows.
+            let mut out = home;
+            for part in rest.split(['/', '\\']) {
+                if !part.is_empty() {
+                    out.push(part);
+                }
+            }
+            out.to_string_lossy().into_owned()
+        }
         _ => path.to_string(),
     }
 }

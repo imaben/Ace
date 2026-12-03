@@ -42,7 +42,7 @@ impl Default for ExportOptions {
 }
 
 fn report_export_progress(on_progress: &mut dyn FnMut(u64, u64), done: u64, total: u64) {
-    if done == 0 || done == total || done % 250 == 0 {
+    if done == 0 || done == total || done.is_multiple_of(250) {
         on_progress(done, total);
     }
 }
