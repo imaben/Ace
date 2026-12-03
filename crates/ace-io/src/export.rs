@@ -41,11 +41,27 @@ impl Default for ExportOptions {
     }
 }
 
+fn report_export_progress(on_progress: &mut dyn FnMut(u64, u64), done: u64, total: u64) {
+    if done == 0 || done == total || done % 250 == 0 {
+        on_progress(done, total);
+    }
+}
+
 pub fn export_query_result(
     path: &Path,
     result: &QueryResult,
     table: Option<&str>,
     options: &ExportOptions,
+) -> AceResult<u64> {
+    export_query_result_with_progress(path, result, table, options, &mut |_, _| {})
+}
+
+pub fn export_query_result_with_progress(
+    path: &Path,
+    result: &QueryResult,
+    table: Option<&str>,
+    options: &ExportOptions,
+    on_progress: &mut dyn FnMut(u64, u64),
 ) -> AceResult<u64> {
     let file = File::create(path).map_err(|e| AceError::Io(e.to_string()))?;
     let mut writer: Box<dyn Write> = if options.gzip {
@@ -55,34 +71,49 @@ pub fn export_query_result(
     };
 
     let bytes = match options.format {
-        ExportFormat::Csv => write_csv(&mut writer, result)?,
-        ExportFormat::Json => write_json(&mut writer, result)?,
-        ExportFormat::Xml => write_xml(&mut writer, result, table.unwrap_or("result"))?,
-        ExportFormat::Html => write_html(&mut writer, result, table.unwrap_or("result"))?,
-        ExportFormat::Dot => write_dot(&mut writer, table.unwrap_or("result"), &result.columns)?,
+        ExportFormat::Csv => write_csv(&mut writer, result, on_progress)?,
+        ExportFormat::Json => write_json(&mut writer, result, on_progress)?,
+        ExportFormat::Xml => write_xml(&mut writer, result, table.unwrap_or("result"), on_progress)?,
+        ExportFormat::Html => {
+            write_html(&mut writer, result, table.unwrap_or("result"), on_progress)?
+        }
+        ExportFormat::Dot => {
+            on_progress(0, 1);
+            let n = write_dot(&mut writer, table.unwrap_or("result"), &result.columns)?;
+            on_progress(n, n.max(1));
+            n
+        }
         ExportFormat::Sql => write_sql_inserts(
             &mut writer,
             table.unwrap_or("exported_table"),
             result,
             options.batch_insert_size,
+            on_progress,
         )?,
     };
     writer.flush().map_err(|e| AceError::Io(e.to_string()))?;
     Ok(bytes)
 }
 
-pub fn write_csv(w: &mut dyn Write, result: &QueryResult) -> AceResult<u64> {
+pub fn write_csv(
+    w: &mut dyn Write,
+    result: &QueryResult,
+    on_progress: &mut dyn FnMut(u64, u64),
+) -> AceResult<u64> {
     let mut wtr = csv::Writer::from_writer(w);
     let headers: Vec<&str> = result.columns.iter().map(|c| c.name.as_str()).collect();
     wtr.write_record(&headers)
         .map_err(|e| AceError::Io(e.to_string()))?;
-    for row in &result.rows {
+    let total = result.rows.len() as u64;
+    report_export_progress(on_progress, 0, total);
+    for (i, row) in result.rows.iter().enumerate() {
         let rec: Vec<String> = row.iter().map(|v| value_csv(v)).collect();
         wtr.write_record(&rec)
             .map_err(|e| AceError::Io(e.to_string()))?;
+        report_export_progress(on_progress, i as u64 + 1, total);
     }
     wtr.flush().map_err(|e| AceError::Io(e.to_string()))?;
-    Ok(result.rows.len() as u64)
+    Ok(total)
 }
 
 fn value_csv(v: &Value) -> String {
@@ -92,17 +123,24 @@ fn value_csv(v: &Value) -> String {
     }
 }
 
-pub fn write_json(w: &mut dyn Write, result: &QueryResult) -> AceResult<u64> {
+pub fn write_json(
+    w: &mut dyn Write,
+    result: &QueryResult,
+    on_progress: &mut dyn FnMut(u64, u64),
+) -> AceResult<u64> {
+    let total = result.rows.len() as u64;
+    report_export_progress(on_progress, 0, total);
     let mut arr = Vec::new();
-    for row in &result.rows {
+    for (i, row) in result.rows.iter().enumerate() {
         let mut obj = serde_json::Map::new();
-        for (i, col) in result.columns.iter().enumerate() {
-            obj.insert(col.name.clone(), value_json(row.get(i).unwrap_or(&Value::Null)));
+        for (j, col) in result.columns.iter().enumerate() {
+            obj.insert(col.name.clone(), value_json(row.get(j).unwrap_or(&Value::Null)));
         }
         arr.push(serde_json::Value::Object(obj));
+        report_export_progress(on_progress, i as u64 + 1, total);
     }
     serde_json::to_writer_pretty(&mut *w, &arr).map_err(|e| AceError::Io(e.to_string()))?;
-    Ok(result.rows.len() as u64)
+    Ok(total)
 }
 
 fn value_json(v: &Value) -> serde_json::Value {
@@ -123,12 +161,19 @@ fn hex_encode(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-pub fn write_xml(w: &mut dyn Write, result: &QueryResult, table: &str) -> AceResult<u64> {
+pub fn write_xml(
+    w: &mut dyn Write,
+    result: &QueryResult,
+    table: &str,
+    on_progress: &mut dyn FnMut(u64, u64),
+) -> AceResult<u64> {
     writeln!(w, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
         .map_err(|e| AceError::Io(e.to_string()))?;
     writeln!(w, "<{}", table).map_err(|e| AceError::Io(e.to_string()))?;
     writeln!(w, ">").map_err(|e| AceError::Io(e.to_string()))?;
-    for row in &result.rows {
+    let total = result.rows.len() as u64;
+    report_export_progress(on_progress, 0, total);
+    for (i, row) in result.rows.iter().enumerate() {
         writeln!(w, "  <row>").map_err(|e| AceError::Io(e.to_string()))?;
         for (i, col) in result.columns.iter().enumerate() {
             let val = row.get(i).unwrap_or(&Value::Null);
@@ -145,9 +190,10 @@ pub fn write_xml(w: &mut dyn Write, result: &QueryResult, table: &str) -> AceRes
             }
         }
         writeln!(w, "  </row>").map_err(|e| AceError::Io(e.to_string()))?;
+        report_export_progress(on_progress, i as u64 + 1, total);
     }
     writeln!(w, "</{}>", table).map_err(|e| AceError::Io(e.to_string()))?;
-    Ok(result.rows.len() as u64)
+    Ok(total)
 }
 
 fn xml_escape(s: &str) -> String {
@@ -157,7 +203,12 @@ fn xml_escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-pub fn write_html(w: &mut dyn Write, result: &QueryResult, title: &str) -> AceResult<u64> {
+pub fn write_html(
+    w: &mut dyn Write,
+    result: &QueryResult,
+    title: &str,
+    on_progress: &mut dyn FnMut(u64, u64),
+) -> AceResult<u64> {
     writeln!(
         w,
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>{}</title>\
@@ -172,17 +223,20 @@ pub fn write_html(w: &mut dyn Write, result: &QueryResult, title: &str) -> AceRe
         writeln!(w, "<th>{}</th>", xml_escape(&col.name)).map_err(|e| AceError::Io(e.to_string()))?;
     }
     writeln!(w, "</tr></thead><tbody>").map_err(|e| AceError::Io(e.to_string()))?;
-    for row in &result.rows {
+    let total = result.rows.len() as u64;
+    report_export_progress(on_progress, 0, total);
+    for (i, row) in result.rows.iter().enumerate() {
         write!(w, "<tr>").map_err(|e| AceError::Io(e.to_string()))?;
-        for (i, _) in result.columns.iter().enumerate() {
-            let v = row.get(i).unwrap_or(&Value::Null);
+        for (j, _) in result.columns.iter().enumerate() {
+            let v = row.get(j).unwrap_or(&Value::Null);
             write!(w, "<td>{}</td>", xml_escape(&v.to_string()))
                 .map_err(|e| AceError::Io(e.to_string()))?;
         }
         writeln!(w, "</tr>").map_err(|e| AceError::Io(e.to_string()))?;
+        report_export_progress(on_progress, i as u64 + 1, total);
     }
     writeln!(w, "</tbody></table></body></html>").map_err(|e| AceError::Io(e.to_string()))?;
-    Ok(result.rows.len() as u64)
+    Ok(total)
 }
 
 pub fn write_dot(w: &mut dyn Write, table: &str, columns: &[ResultColumn]) -> AceResult<u64> {
@@ -203,6 +257,7 @@ pub fn write_sql_inserts(
     table: &str,
     result: &QueryResult,
     batch: usize,
+    on_progress: &mut dyn FnMut(u64, u64),
 ) -> AceResult<u64> {
     if result.columns.is_empty() {
         return Ok(0);
@@ -215,6 +270,8 @@ pub fn write_sql_inserts(
     let col_list = cols.join(", ");
     let batch = batch.max(1);
     let mut written = 0u64;
+    let total = result.rows.len() as u64;
+    report_export_progress(on_progress, 0, total);
 
     for chunk in result.rows.chunks(batch) {
         writeln!(w, "INSERT INTO `{table}` ({col_list}) VALUES").map_err(|e| AceError::Io(e.to_string()))?;
@@ -225,6 +282,7 @@ pub fn write_sql_inserts(
             written += 1;
         }
         writeln!(w).map_err(|e| AceError::Io(e.to_string()))?;
+        report_export_progress(on_progress, written, total);
     }
     Ok(written)
 }

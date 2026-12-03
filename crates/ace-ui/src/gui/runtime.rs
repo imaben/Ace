@@ -16,12 +16,12 @@ use ace_driver::meta::{
 use ace_driver::query::{CancelToken, QueryOptions};
 use ace_driver::result::{QueryResult, StreamingQueryResult};
 use ace_driver::{Connection, DriverRegistry};
-use ace_io::{export_query_result, ExportFormat, ExportOptions};
+use ace_io::{ExportFormat, ExportOptions};
 use ace_net::SshTunnel;
 use ace_sql::{apply_catalog_result, catalog_queries, initial_catalog, DdlCatalog};
 use parking_lot::RwLock;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use tokio::runtime::Runtime;
@@ -595,6 +595,54 @@ pub async fn fetch_table_page(
     })
 }
 
+const EXPORT_TABLE_PAGE_SIZE: usize = 1000;
+
+/// Fetch every row of a table, walking `fetch_page` until a short page is returned.
+pub async fn fetch_all_table_rows(
+    conn: &Arc<dyn Connection>,
+    database: &str,
+    table: &str,
+    order_by: Option<&str>,
+    where_clause: Option<&str>,
+    known_total: Option<u64>,
+    mut on_progress: impl FnMut(u64, Option<u64>),
+) -> AceResult<QueryResult> {
+    let total = match known_total {
+        Some(n) => Some(n),
+        None => conn
+            .count_rows(database, table, where_clause, CancelToken::new())
+            .await
+            .ok(),
+    };
+    on_progress(0, total);
+    let mut offset = 0usize;
+    let mut acc: Option<QueryResult> = None;
+    loop {
+        let page = conn
+            .fetch_page(
+                database,
+                table,
+                where_clause,
+                order_by,
+                EXPORT_TABLE_PAGE_SIZE,
+                offset,
+                CancelToken::new(),
+            )
+            .await?;
+        let n = page.rows.len();
+        match &mut acc {
+            None => acc = Some(page),
+            Some(acc) => acc.rows.extend(page.rows),
+        }
+        offset += n;
+        on_progress(offset as u64, total);
+        if n < EXPORT_TABLE_PAGE_SIZE {
+            break;
+        }
+    }
+    Ok(acc.unwrap_or_else(QueryResult::empty))
+}
+
 pub async fn fetch_structure(
     conn: &Arc<dyn Connection>,
     database: &str,
@@ -824,18 +872,33 @@ pub async fn export_data(
     result: &QueryResult,
     table: Option<&str>,
     format: ExportFormat,
-    gzip: bool,
+) -> AceResult<u64> {
+    export_data_with_progress(path, result, table, format, |_, _| {}).await
+}
+
+pub async fn export_data_with_progress(
+    path: &str,
+    result: &QueryResult,
+    table: Option<&str>,
+    format: ExportFormat,
+    mut on_progress: impl FnMut(u64, u64) + Send + 'static,
 ) -> AceResult<u64> {
     let path_str = expand_home(path);
     let opts = ExportOptions {
         format,
-        gzip,
+        gzip: false,
         ..Default::default()
     };
     let result = result.clone();
     let table = table.map(|s| s.to_string());
     tokio::task::spawn_blocking(move || {
-        export_query_result(Path::new(&path_str), &result, table.as_deref(), &opts)
+        ace_io::export_query_result_with_progress(
+            Path::new(&path_str),
+            &result,
+            table.as_deref(),
+            &opts,
+            &mut on_progress,
+        )
     })
     .await
     .map_err(|e| AceError::Io(e.to_string()))?
@@ -864,13 +927,126 @@ pub async fn import_sql_file(conn: &Arc<dyn Connection>, path: &str) -> AceResul
     Ok((executed, started.elapsed().as_millis() as u64))
 }
 
-pub fn expand_home(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Some(home) = std::env::var_os("HOME") {
-            return std::path::Path::new(&home).join(rest).display().to_string();
+pub fn home_dir() -> Option<PathBuf> {
+    directories::UserDirs::new()
+        .map(|dirs| dirs.home_dir().to_path_buf())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(PathBuf::from)
+        })
+}
+
+pub fn default_export_dir() -> PathBuf {
+    if let Some(dirs) = directories::UserDirs::new() {
+        if let Some(desktop) = dirs.desktop_dir() {
+            if desktop.is_dir() {
+                return desktop.to_path_buf();
+            }
         }
+        if let Some(docs) = dirs.document_dir() {
+            if docs.is_dir() {
+                return docs.to_path_buf();
+            }
+        }
+        return dirs.home_dir().to_path_buf();
     }
-    path.to_string()
+    home_dir()
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+pub fn sanitize_export_stem(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let cleaned = cleaned.trim_matches(|c: char| c == ' ' || c == '.' || c == '_');
+    if cleaned.is_empty() {
+        "export".into()
+    } else {
+        cleaned.to_string()
+    }
+}
+
+pub fn default_export_path(file_stem: &str, ext: &str) -> String {
+    default_export_dir()
+        .join(format!("{}.{ext}", sanitize_export_stem(file_stem)))
+        .to_string_lossy()
+        .into_owned()
+}
+
+pub fn export_format_ext(fmt: ExportFormat) -> &'static str {
+    match fmt {
+        ExportFormat::Sql => "sql",
+        ExportFormat::Csv => "csv",
+        ExportFormat::Json => "json",
+        ExportFormat::Xml => "xml",
+        ExportFormat::Html => "html",
+        ExportFormat::Dot => "dot",
+    }
+}
+
+const KNOWN_EXPORT_EXTS: &[&str] = &["sql", "csv", "json", "xml", "html", "htm", "dot"];
+
+pub fn export_format_from_ext(ext: Option<&std::ffi::OsStr>) -> Option<ExportFormat> {
+    let ext = ext?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "sql" => ExportFormat::Sql,
+        "csv" => ExportFormat::Csv,
+        "json" => ExportFormat::Json,
+        "xml" => ExportFormat::Xml,
+        "html" | "htm" => ExportFormat::Html,
+        "dot" => ExportFormat::Dot,
+        _ => return None,
+    })
+}
+
+/// Replace the file extension when it is a known export format (or missing).
+/// Custom extensions such as `.backup` are left unchanged.
+pub fn with_export_extension(path: &str, fmt: ExportFormat) -> String {
+    let ext = export_format_ext(fmt);
+    let path = path.trim();
+    if path.is_empty() {
+        return format!("export.{ext}");
+    }
+    let p = Path::new(path);
+    let current = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    match current.as_deref() {
+        Some(cur) if KNOWN_EXPORT_EXTS.contains(&cur) => {
+            p.with_extension(ext).to_string_lossy().into_owned()
+        }
+        Some(_) => path.to_string(),
+        None => format!("{path}.{ext}"),
+    }
+}
+
+pub fn expand_home(path: &str) -> String {
+    expand_home_in(path, home_dir())
+}
+
+pub fn expand_home_in(path: &str, home: Option<PathBuf>) -> String {
+    let rest = if path == "~" {
+        Some("")
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        Some(rest)
+    } else if let Some(rest) = path.strip_prefix("~\\") {
+        Some(rest)
+    } else {
+        None
+    };
+    match (rest, home) {
+        (Some(""), Some(home)) => home.to_string_lossy().into_owned(),
+        (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
+        _ => path.to_string(),
+    }
 }
 
 pub fn query_result_to_cells(res: &QueryResult) -> (Vec<String>, Vec<Vec<GridCell>>) {
@@ -881,4 +1057,97 @@ pub fn query_result_to_cells(res: &QueryResult) -> (Vec<String>, Vec<Vec<GridCel
         .map(|r| r.iter().map(GridCell::from_value).collect())
         .collect();
     (cols, rows)
+}
+
+#[cfg(test)]
+mod export_path_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn expand_home_uses_userprofile_style_home() {
+        let home = PathBuf::from(if cfg!(windows) {
+            r"C:\Users\ace"
+        } else {
+            "/home/ace"
+        });
+        let expanded = expand_home_in("~/Desktop/export.csv", Some(home.clone()));
+        assert_eq!(
+            PathBuf::from(&expanded),
+            home.join("Desktop").join("export.csv")
+        );
+        assert!(!expanded.starts_with("~/"), "expanded path was {expanded}");
+    }
+
+    #[test]
+    fn expand_home_accepts_backslash_tilde() {
+        let home = PathBuf::from(r"C:\Users\ace");
+        let expanded = expand_home_in(r"~\Desktop\export.sql", Some(home.clone()));
+        assert_eq!(
+            PathBuf::from(&expanded),
+            home.join("Desktop").join("export.sql")
+        );
+    }
+
+    #[test]
+    fn expand_home_leaves_absolute_and_unresolvable_paths() {
+        assert_eq!(
+            expand_home_in(r"C:\tmp\export.csv", Some(PathBuf::from(r"C:\Users\ace"))),
+            r"C:\tmp\export.csv"
+        );
+        assert_eq!(
+            expand_home_in("~/Desktop/export.csv", None),
+            "~/Desktop/export.csv"
+        );
+        assert_eq!(
+            expand_home_in("export.csv", Some(PathBuf::from(r"C:\Users\ace"))),
+            "export.csv"
+        );
+    }
+
+    #[test]
+    fn default_export_path_is_absolute_and_not_tilde() {
+        let path = default_export_path("orders", "csv");
+        let p = PathBuf::from(&path);
+        assert!(
+            p.is_absolute(),
+            "default path should be absolute, got {path}"
+        );
+        assert!(
+            !path.starts_with('~'),
+            "default path must not use unexpanded tilde: {path}"
+        );
+        assert!(
+            path.ends_with("orders.csv") || path.ends_with(r"orders.csv"),
+            "got {path}"
+        );
+    }
+
+    #[test]
+    fn with_export_extension_replaces_known_or_missing_ext() {
+        assert_eq!(
+            with_export_extension(r"C:\Users\ace\Desktop\export.sql", ExportFormat::Csv),
+            r"C:\Users\ace\Desktop\export.csv"
+        );
+        assert_eq!(
+            with_export_extension("~/Desktop/export.sql", ExportFormat::Json),
+            "~/Desktop/export.json"
+        );
+        assert_eq!(
+            with_export_extension("/tmp/export", ExportFormat::Xml),
+            "/tmp/export.xml"
+        );
+        assert_eq!(with_export_extension("", ExportFormat::Html), "export.html");
+        assert_eq!(
+            with_export_extension(r"C:\tmp\my.data.backup", ExportFormat::Csv),
+            r"C:\tmp\my.data.backup"
+        );
+    }
+
+    #[test]
+    fn sanitize_export_stem_strips_illegal_filename_chars() {
+        assert_eq!(sanitize_export_stem("orders"), "orders");
+        assert_eq!(sanitize_export_stem(r"db/table:name"), "db_table_name");
+        assert_eq!(sanitize_export_stem("..."), "export");
+    }
 }

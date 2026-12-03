@@ -8,10 +8,13 @@ use crate::gui::state::ModalState;
 use crate::gui::theme::Palette;
 use crate::i18n::{t, tf, Msg};
 use ace_io::ExportFormat;
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::progress::Progress;
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{h_flex, v_flex, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -28,18 +31,49 @@ impl AceApp {
                 result,
                 path,
                 format,
-                gzip,
                 status,
+                export_entire_table,
+                entire_table,
+                running,
+                progress,
                 ..
             } => {
                 let fmt_val = *format;
-                let gz = *gzip;
-                let row_count = result.rows.len();
-                modal_shell(
+                let running = *running;
+                let entire = *export_entire_table;
+                let can_entire = entire_table.is_some();
+                let filtered = entire_table
+                    .as_ref()
+                    .is_some_and(|spec| spec.where_clause.is_some());
+                let count_s;
+                let title = if entire {
+                    if let Some(spec) = entire_table.as_ref() {
+                        if let Some(count) = spec.total_count {
+                            count_s = count.to_string();
+                            tf(
+                                Msg::ExportTitle,
+                                &[("source", &spec.table), ("count", &count_s)],
+                            )
+                        } else {
+                            tf(Msg::ExportEntireTableTitle, &[("source", &spec.table)])
+                        }
+                    } else {
+                        count_s = result.rows.len().to_string();
+                        tf(
+                            Msg::ExportTitle,
+                            &[("source", source_label), ("count", &count_s)],
+                        )
+                    }
+                } else {
+                    count_s = result.rows.len().to_string();
                     tf(
                         Msg::ExportTitle,
-                        &[("source", source_label), ("count", &row_count.to_string())],
-                    ),
+                        &[("source", source_label), ("count", &count_s)],
+                    )
+                };
+                let can_run = entire || result.is_result_set() || !result.rows.is_empty();
+                modal_shell(
+                    title,
                     px(490.),
                     p,
                     cx,
@@ -57,39 +91,131 @@ impl AceApp {
                                 ]
                                 .into_iter()
                                 .map(|(f, lbl)| {
-                                    Button::new(SharedString::from(format!("exp-fmt-{lbl}")))
-                                        .outline()
-                                        .xsmall()
-                                        .toggled(fmt_val == f)
-                                        .label(lbl)
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.set_export_format(f, window, cx);
-                                        }))
+                                    let selected = fmt_val == f;
+                                    let button =
+                                        Button::new(SharedString::from(format!("exp-fmt-{lbl}")))
+                                            .with_size(CONTROL_SIZE)
+                                            .selected(selected)
+                                            .toggled(selected)
+                                            .label(lbl)
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.set_export_format(f, window, cx);
+                                            }));
+                                    if selected {
+                                        button.primary()
+                                    } else {
+                                        button.outline()
+                                    }
                                 }),
                             ),
                             p,
                         ))
+                        .when(can_entire, |el| {
+                            el.child(
+                                div().pl(px(108.)).child(
+                                    Checkbox::new("exp-entire")
+                                        .with_size(CONTROL_SIZE)
+                                        .label(t(Msg::ExportEntireTable))
+                                        .checked(entire)
+                                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                            this.set_export_entire_table(*checked, cx);
+                                        })),
+                                ),
+                            )
+                            .when(filtered, |el| {
+                                el.child(
+                                    div()
+                                        .pl(px(108.))
+                                        .text_xs()
+                                        .text_color(p.text_secondary)
+                                        .child(t(Msg::IncludesContentFilter)),
+                                )
+                            })
+                        })
                         .child(modal_row(
                             t(Msg::OutputPath),
-                            Input::new(path).with_size(CONTROL_SIZE),
+                            h_flex()
+                                .w_full()
+                                .gap(px(6.))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(Input::new(path).with_size(CONTROL_SIZE)),
+                                )
+                                .child(
+                                    Button::new("exp-browse")
+                                        .outline()
+                                        .with_size(CONTROL_SIZE)
+                                        .icon(Icon::new(Lucide::FolderOpen).size(px(13.)))
+                                        .label(t(Msg::Browse))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.browse_export_path(window, cx);
+                                        })),
+                                ),
                             p,
                         ))
-                        .child(
-                            div().pl(px(108.)).child(
-                                Checkbox::new("exp-gz")
-                                    .with_size(CONTROL_SIZE)
-                                    .label(t(Msg::CompressWithGzip))
-                                    .checked(gz)
-                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                        if let Some(ModalState::Export { gzip, .. }) =
-                                            this.modal.as_mut()
-                                        {
-                                            *gzip = *checked;
-                                        }
-                                        cx.notify();
-                                    })),
-                            ),
-                        )
+                        .when(running, |el| {
+                            let phase = progress.as_ref().map(|pr| pr.phase);
+                            let done = progress.as_ref().map(|pr| pr.done).unwrap_or(0);
+                            let total = progress.as_ref().and_then(|pr| pr.total);
+                            let determinate = total.is_some_and(|n| n > 0);
+                            let pct = if let Some(n) = total.filter(|n| *n > 0) {
+                                (done as f32 / n as f32) * 100.0
+                            } else {
+                                0.0
+                            };
+                            let phase_label = match phase {
+                                Some(crate::gui::state::ExportPhase::Fetching) => {
+                                    t(Msg::ExportFetchingRows)
+                                }
+                                Some(crate::gui::state::ExportPhase::Writing) => {
+                                    t(Msg::ExportWritingFile)
+                                }
+                                None => t(Msg::Exporting),
+                            };
+                            let done_s = done.to_string();
+                            let count_label = if let Some(n) = total {
+                                tf(
+                                    Msg::ExportProgressOf,
+                                    &[("done", &done_s), ("total", &n.to_string())],
+                                )
+                            } else {
+                                tf(Msg::ExportProgressDone, &[("done", &done_s)])
+                            };
+                            el.child(
+                                v_flex()
+                                    .pl(px(108.))
+                                    .gap(px(6.))
+                                    .child(
+                                        Progress::new("exp-progress")
+                                            .with_size(CONTROL_SIZE)
+                                            .value(pct)
+                                            .loading(!determinate)
+                                            .accessibility_label(phase_label.clone())
+                                            .w_full(),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .justify_between()
+                                            .gap(px(8.))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(p.text_secondary)
+                                                    .child(phase_label),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(p.text_secondary)
+                                                    .child(count_label),
+                                            ),
+                                    ),
+                            )
+                        })
                         .when_some(status.clone(), |el, msg| {
                             el.child(
                                 div()
@@ -115,6 +241,8 @@ impl AceApp {
                             Button::new("exp-run")
                                 .primary()
                                 .small()
+                                .loading(running)
+                                .disabled(running || !can_run)
                                 .label(t(Msg::Export))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.commit_export(window, cx);
@@ -137,7 +265,26 @@ impl AceApp {
                     .gap(px(8.))
                     .child(modal_row(
                         t(Msg::SqlFilePath),
-                        Input::new(path).with_size(CONTROL_SIZE),
+                        h_flex()
+                            .w_full()
+                            .gap(px(6.))
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(path).with_size(CONTROL_SIZE)),
+                            )
+                            .child(
+                                Button::new("imp-browse")
+                                    .outline()
+                                    .with_size(CONTROL_SIZE)
+                                    .icon(Icon::new(Lucide::FolderOpen).size(px(13.)))
+                                    .label(t(Msg::Browse))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.browse_import_path(window, cx);
+                                    })),
+                            ),
                         p,
                     ))
                     .when(*running, |el| {

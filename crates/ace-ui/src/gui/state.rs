@@ -365,6 +365,29 @@ pub enum ConfirmAction {
     QuitApp,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportPhase {
+    Fetching,
+    Writing,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ExportProgress {
+    pub done: u64,
+    pub total: Option<u64>,
+    pub phase: ExportPhase,
+}
+
+/// How to fetch every row of a selected table for export.
+#[derive(Clone)]
+pub struct EntireTableExport {
+    pub database: String,
+    pub table: String,
+    pub where_clause: Option<String>,
+    pub order_by: Option<String>,
+    pub total_count: Option<u64>,
+}
+
 pub enum ModalState {
     Confirm {
         title: String,
@@ -471,8 +494,11 @@ pub enum ModalState {
         result: QueryResult,
         path: Entity<InputState>,
         format: ExportFormat,
-        gzip: bool,
         status: Option<String>,
+        export_entire_table: bool,
+        entire_table: Option<EntireTableExport>,
+        running: bool,
+        progress: Option<ExportProgress>,
     },
     ImportSql {
         path: Entity<InputState>,

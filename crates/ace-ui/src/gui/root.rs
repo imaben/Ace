@@ -30,6 +30,7 @@ use gpui_kit::component::table::TableState;
 use gpui_kit::component::{v_flex, ActiveTheme as _, IndexPath, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::path::PathBuf;
 use uuid::Uuid;
 
 actions!(
@@ -74,6 +75,7 @@ pub struct AceApp {
     pub(crate) allow_close: bool,
     pub(crate) draft_save_epoch: u64,
     pub(crate) window_handle: AnyWindowHandle,
+    pub(crate) last_export_dir: Option<PathBuf>,
 }
 
 impl Drop for AceApp {
@@ -566,6 +568,7 @@ impl AceApp {
             allow_close: false,
             draft_save_epoch: 0,
             window_handle: window.window_handle(),
+            last_export_dir: None,
         }
     }
 

@@ -460,7 +460,7 @@ impl AceApp {
                         Button::new("tb-export")
                             .ghost()
                             .xsmall()
-                            .icon(Icon::new(Lucide::Download).size(px(13.)))
+                            .icon(Icon::new(Lucide::Upload).size(px(13.)))
                             .tooltip(t(Msg::ExportTableOrResults))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_export_modal(window, cx);
@@ -470,7 +470,7 @@ impl AceApp {
                         Button::new("tb-import")
                             .ghost()
                             .xsmall()
-                            .icon(Icon::new(Lucide::Upload).size(px(13.)))
+                            .icon(Icon::new(Lucide::Download).size(px(13.)))
                             .tooltip(t(Msg::ImportSqlFile))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_import_modal(window, cx);

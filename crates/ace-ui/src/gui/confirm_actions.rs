@@ -3,18 +3,25 @@
 use crate::gui::data_grid::{AceGridDelegate, GridCell};
 use crate::gui::ddl_messages::ddl_error_message;
 use crate::gui::root::{new_input, read_input_val, set_input_val, AceApp};
-use crate::gui::runtime::{exec_single_sql, expand_home, export_data, import_sql_file, tokio_rt};
+use crate::gui::runtime::{
+    default_export_dir, default_export_path, exec_single_sql, expand_home, export_data_with_progress,
+    export_format_ext, export_format_from_ext, fetch_all_table_rows, import_sql_file, tokio_rt,
+    with_export_extension,
+};
 use crate::gui::state::{
-    sorted_variables, ConfirmAction, LoadingScope, ModalState, ServerToolsTab,
+    sorted_variables, ConfirmAction, EntireTableExport, ExportPhase, ExportProgress, LoadingScope,
+    ModalState, ServerToolsTab,
 };
 use crate::i18n::{t, t_str, tf, Msg};
 use crate::views::MainViewTab;
 use ace_core::EngineKind;
+use ace_driver::result::QueryResult;
 use ace_io::ExportFormat;
 use ace_store::{delete_password, save_favorites};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::table::{TableEvent, TableState};
 use gpui_kit::*;
+use std::path::{Path, PathBuf};
 
 impl AceApp {
     pub(crate) fn execute_confirm_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -257,9 +264,26 @@ impl AceApp {
         let Some(s) = self.active_tab().session.as_ref() else {
             return;
         };
+        let entire_table = s.selected_table.as_ref().map(|tbl| EntireTableExport {
+            database: s.object_schema().to_string(),
+            table: tbl.clone(),
+            where_clause: s.where_clause.clone(),
+            order_by: Self::order_clause(s),
+            total_count: if s.content_raw.is_some() {
+                s.row_count
+            } else {
+                None
+            },
+        });
         let (source_label, table_name, result) = if s.main_tab == MainViewTab::CustomQuery {
             if let Some(res) = s.query_results.get(s.active_result_idx).cloned() {
                 (t_str(Msg::QueryResult).to_string(), None, res)
+            } else if let Some(spec) = entire_table.as_ref() {
+                (
+                    spec.table.clone(),
+                    Some(spec.table.clone()),
+                    QueryResult::empty(),
+                )
             } else {
                 self.set_session_status(t_str(Msg::NoQueryResultToExport), cx);
                 return;
@@ -271,21 +295,56 @@ impl AceApp {
                 tbl,
                 res,
             )
+        } else if let Some(spec) = entire_table.as_ref() {
+            (
+                spec.table.clone(),
+                Some(spec.table.clone()),
+                QueryResult::empty(),
+            )
         } else {
             self.set_session_status(t_str(Msg::SelectTableOrRunQueryFirst), cx);
             return;
         };
+        let has_preview = result.is_result_set() || !result.rows.is_empty();
+        let export_entire_table = !has_preview && entire_table.is_some();
         let default_name = table_name.as_deref().unwrap_or("export");
-        let default_path = expand_home(&format!("~/Desktop/{default_name}.sql"));
+        let default_path = if let Some(dir) = self.last_export_dir.as_ref().filter(|p| p.is_dir()) {
+            dir.join(format!(
+                "{}.sql",
+                crate::gui::runtime::sanitize_export_stem(default_name)
+            ))
+            .to_string_lossy()
+            .into_owned()
+        } else {
+            default_export_path(default_name, "sql")
+        };
         self.modal = Some(ModalState::Export {
             source_label,
             table_name,
             result,
-            path: new_input(window, cx, default_path, "~/Desktop/export.sql", false),
+            path: new_input(window, cx, default_path.clone(), default_path, false),
             format: ExportFormat::Sql,
-            gzip: false,
             status: None,
+            export_entire_table,
+            entire_table,
+            running: false,
+            progress: None,
         });
+        cx.notify();
+    }
+
+    pub(crate) fn set_export_entire_table(&mut self, checked: bool, cx: &mut Context<Self>) {
+        if let Some(ModalState::Export {
+            export_entire_table,
+            entire_table,
+            ..
+        }) = self.modal.as_mut()
+        {
+            if entire_table.is_none() {
+                return;
+            }
+            *export_entire_table = checked;
+        }
         cx.notify();
     }
 
@@ -295,14 +354,6 @@ impl AceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ext = match fmt {
-            ExportFormat::Sql => "sql",
-            ExportFormat::Csv => "csv",
-            ExportFormat::Json => "json",
-            ExportFormat::Xml => "xml",
-            ExportFormat::Html => "html",
-            ExportFormat::Dot => "dot",
-        };
         let path_ent = match self.modal.as_mut() {
             Some(ModalState::Export { format, path, .. }) => {
                 *format = fmt;
@@ -311,46 +362,247 @@ impl AceApp {
             _ => return,
         };
         let cur = read_input_val(&path_ent, cx);
-        let updated = match cur.rfind('.') {
-            Some(pos) => format!("{}.{ext}", &cur[..pos]),
-            None => format!("{cur}.{ext}"),
-        };
+        let updated = with_export_extension(&cur, fmt);
         set_input_val(&path_ent, updated, window, cx);
         cx.notify();
     }
 
+    pub(crate) fn browse_export_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (path_ent, format) = match &self.modal {
+            Some(ModalState::Export { path, format, .. }) => (path.clone(), *format),
+            _ => return,
+        };
+        let current = expand_home(&read_input_val(&path_ent, cx));
+        let current_path = PathBuf::from(&current);
+        let file_name = current_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("export.{}", export_format_ext(format)));
+        let dir = current_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty() && p.is_dir())
+            .map(|p| p.to_path_buf())
+            .or_else(|| self.last_export_dir.clone().filter(|p| p.is_dir()))
+            .unwrap_or_else(default_export_dir);
+
+        let dialog = rfd::FileDialog::new()
+            .set_file_name(&file_name)
+            .set_directory(&dir)
+            .set_title(t_str(Msg::Export))
+            .add_filter("SQL", &["sql"])
+            .add_filter("CSV", &["csv"])
+            .add_filter("JSON", &["json"])
+            .add_filter("XML", &["xml"])
+            .add_filter("HTML", &["html", "htm"]);
+
+        let Some(picked) = dialog.save_file() else {
+            return;
+        };
+        if let Some(parent) = picked.parent().filter(|p| p.is_dir()) {
+            self.last_export_dir = Some(parent.to_path_buf());
+        }
+        if let Some(new_fmt) = export_format_from_ext(picked.extension()) {
+            if let Some(ModalState::Export { format, .. }) = self.modal.as_mut() {
+                *format = new_fmt;
+            }
+        }
+        set_input_val(&path_ent, picked.to_string_lossy().into_owned(), window, cx);
+        cx.notify();
+    }
+
+    fn remember_export_dir(&mut self, path: &str) {
+        let expanded = expand_home(path);
+        if let Some(parent) = Path::new(&expanded).parent().filter(|p| p.is_dir()) {
+            self.last_export_dir = Some(parent.to_path_buf());
+        }
+    }
+
     pub(crate) fn commit_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (path_str, result, table_name, format, gzip) = match &self.modal {
+        let (path_str, result, table_name, format, use_entire, entire_table) = match self
+            .modal
+            .as_mut()
+        {
             Some(ModalState::Export {
                 path,
                 result,
                 table_name,
                 format,
-                gzip,
+                export_entire_table,
+                entire_table,
+                running,
+                status,
+                progress,
                 ..
-            }) => (
-                read_input_val(path, cx),
-                result.clone(),
-                table_name.clone(),
-                *format,
-                *gzip,
-            ),
+            }) => {
+                if *running {
+                    return;
+                }
+                if *export_entire_table && entire_table.is_none() {
+                    *status = Some(t_str(Msg::SelectTableOrRunQueryFirst).to_string());
+                    cx.notify();
+                    return;
+                }
+                if !*export_entire_table && !result.is_result_set() && result.rows.is_empty() {
+                    *status = Some(t_str(Msg::NoQueryResultToExport).to_string());
+                    cx.notify();
+                    return;
+                }
+                *running = true;
+                *status = None;
+                *progress = Some(ExportProgress {
+                    done: 0,
+                    total: if *export_entire_table {
+                        entire_table.as_ref().and_then(|s| s.total_count)
+                    } else {
+                        Some(result.rows.len() as u64)
+                    },
+                    phase: if *export_entire_table {
+                        ExportPhase::Fetching
+                    } else {
+                        ExportPhase::Writing
+                    },
+                });
+                (
+                    read_input_val(path, cx),
+                    result.clone(),
+                    table_name.clone(),
+                    *format,
+                    *export_entire_table,
+                    entire_table.clone(),
+                )
+            }
             _ => return,
         };
+        let conn = if use_entire {
+            let Some(conn) = self.active_tab().session.as_ref().map(|s| s.conn.clone()) else {
+                if let Some(ModalState::Export {
+                    running,
+                    status,
+                    progress,
+                    ..
+                }) = self.modal.as_mut()
+                {
+                    *running = false;
+                    *progress = None;
+                    *status = Some(t_str(Msg::SelectTableOrRunQueryFirst).to_string());
+                }
+                cx.notify();
+                return;
+            };
+            Some(conn)
+        } else {
+            None
+        };
+        let path_for_status = path_str.clone();
+        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let res = tokio_rt()
-                .spawn(async move {
-                    export_data(&path_str, &result, table_name.as_deref(), format, gzip).await
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ExportProgress>();
+            let work = tokio_rt().spawn(async move {
+                if use_entire {
+                    let spec = entire_table.expect("entire table export requires a table");
+                    let conn = conn.expect("entire table export requires a connection");
+                    let tx_fetch = tx.clone();
+                    let rows = fetch_all_table_rows(
+                        &conn,
+                        &spec.database,
+                        &spec.table,
+                        spec.order_by.as_deref(),
+                        spec.where_clause.as_deref(),
+                        spec.total_count,
+                        move |done, total| {
+                            let _ = tx_fetch.send(ExportProgress {
+                                done,
+                                total,
+                                phase: ExportPhase::Fetching,
+                            });
+                        },
+                    )
+                    .await?;
+                    let total = rows.rows.len() as u64;
+                    let _ = tx.send(ExportProgress {
+                        done: 0,
+                        total: Some(total),
+                        phase: ExportPhase::Writing,
+                    });
+                    export_data_with_progress(
+                        &path_str,
+                        &rows,
+                        Some(&spec.table),
+                        format,
+                        move |done, total| {
+                            let _ = tx.send(ExportProgress {
+                                done,
+                                total: Some(total),
+                                phase: ExportPhase::Writing,
+                            });
+                        },
+                    )
+                    .await
+                } else {
+                    let total = result.rows.len() as u64;
+                    let _ = tx.send(ExportProgress {
+                        done: 0,
+                        total: Some(total),
+                        phase: ExportPhase::Writing,
+                    });
+                    export_data_with_progress(
+                        &path_str,
+                        &result,
+                        table_name.as_deref(),
+                        format,
+                        move |done, total| {
+                            let _ = tx.send(ExportProgress {
+                                done,
+                                total: Some(total),
+                                phase: ExportPhase::Writing,
+                            });
+                        },
+                    )
+                    .await
+                }
+            });
+
+            while let Some(progress) = rx.recv().await {
+                this.update_in(cx, |this, _window, cx| {
+                    if let Some(ModalState::Export {
+                        progress: slot,
+                        running,
+                        ..
+                    }) = this.modal.as_mut()
+                    {
+                        if *running {
+                            *slot = Some(progress);
+                        }
+                    }
+                    cx.notify();
                 })
+                .ok();
+            }
+
+            let res = work
                 .await
                 .unwrap_or_else(|e| Err(ace_core::AceError::Io(e.to_string())));
 
             this.update_in(cx, |this, _window, cx| {
-                if let Some(ModalState::Export { status, .. }) = this.modal.as_mut() {
-                    *status = Some(match res {
-                        Ok(n) => tf(Msg::ExportedRowsSuccessfully, &[("count", &n.to_string())]),
-                        Err(e) => tf(Msg::ExportFailed, &[("error", &e.to_string())]),
-                    });
+                let status_msg = match res {
+                    Ok(n) => {
+                        this.remember_export_dir(&path_for_status);
+                        tf(Msg::ExportedRowsSuccessfully, &[("count", &n.to_string())])
+                    }
+                    Err(e) => tf(Msg::ExportFailed, &[("error", &e.to_string())]),
+                };
+                if let Some(ModalState::Export {
+                    status,
+                    running,
+                    progress,
+                    ..
+                }) = this.modal.as_mut()
+                {
+                    *running = false;
+                    *progress = None;
+                    *status = Some(status_msg);
                 }
                 cx.notify();
             })
@@ -360,11 +612,58 @@ impl AceApp {
     }
 
     pub(crate) fn open_import_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = if let Some(dir) = self.last_export_dir.as_ref().filter(|p| p.is_dir()) {
+            dir.join("dump.sql").to_string_lossy().into_owned()
+        } else {
+            default_export_path("dump", "sql")
+        };
         self.modal = Some(ModalState::ImportSql {
-            path: new_input(window, cx, "", "~/Desktop/dump.sql", false),
+            path: new_input(window, cx, "", placeholder, false),
             running: false,
             status: None,
         });
+        cx.notify();
+    }
+
+    pub(crate) fn browse_import_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path_ent = match &self.modal {
+            Some(ModalState::ImportSql { path, .. }) => path.clone(),
+            _ => return,
+        };
+        let current = expand_home(&read_input_val(&path_ent, cx));
+        let current_path = PathBuf::from(&current);
+        let file_name = current_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty());
+        let dir = if current_path.is_dir() {
+            Some(current_path.clone())
+        } else {
+            current_path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty() && p.is_dir())
+                .map(|p| p.to_path_buf())
+        }
+        .or_else(|| self.last_export_dir.clone().filter(|p| p.is_dir()))
+        .unwrap_or_else(default_export_dir);
+
+        let mut dialog = rfd::FileDialog::new()
+            .set_directory(&dir)
+            .set_title(t_str(Msg::ImportSqlFile))
+            .add_filter("SQL", &["sql"])
+            .add_filter("All files", &["*"]);
+        if let Some(name) = file_name.as_deref() {
+            dialog = dialog.set_file_name(name);
+        }
+
+        let Some(picked) = dialog.pick_file() else {
+            return;
+        };
+        if let Some(parent) = picked.parent().filter(|p| p.is_dir()) {
+            self.last_export_dir = Some(parent.to_path_buf());
+        }
+        set_input_val(&path_ent, picked.to_string_lossy().into_owned(), window, cx);
         cx.notify();
     }
 
@@ -387,6 +686,7 @@ impl AceApp {
         let Some(conn) = self.active_tab().session.as_ref().map(|s| s.conn.clone()) else {
             return;
         };
+        let path_for_dir = path_str.clone();
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -396,6 +696,9 @@ impl AceApp {
                 .unwrap_or_else(|e| Err(ace_core::AceError::Io(e.to_string())));
 
             this.update_in(cx, |this, window, cx| {
+                if res.is_ok() {
+                    this.remember_export_dir(&path_for_dir);
+                }
                 if let Some(ModalState::ImportSql {
                     running, status, ..
                 }) = this.modal.as_mut()
