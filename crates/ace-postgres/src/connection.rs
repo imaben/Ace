@@ -13,7 +13,9 @@ use tokio::sync::Mutex;
 use tokio_postgres::{Client, Config, NoTls, Row};
 use uuid::Uuid;
 
-use crate::queries::{LIST_OBJECTS_SQL, TABLE_COLUMNS_SQL, TABLE_KEY_CONSTRAINTS_SQL};
+use crate::queries::{
+    LIST_OBJECTS_SQL, PROCESS_LIST_SQL, TABLE_COLUMNS_SQL, TABLE_KEY_CONSTRAINTS_SQL,
+};
 
 fn map_pg_error(context: &str, e: tokio_postgres::Error) -> AceError {
     if let Some(db) = e.as_db_error() {
@@ -115,6 +117,101 @@ fn is_safe_search_path(value: &str) -> bool {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
         })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum PgCell {
+    Missing,
+    Null,
+    Text(String),
+    I64(i64),
+    F64(f64),
+    Bool(bool),
+}
+
+fn read_cell(row: &Row, idx: usize) -> PgCell {
+    if let Ok(v) = row.try_get::<_, Option<String>>(idx) {
+        return v.map(PgCell::Text).unwrap_or(PgCell::Null);
+    }
+    if let Ok(v) = row.try_get::<_, Option<i64>>(idx) {
+        return v.map(PgCell::I64).unwrap_or(PgCell::Null);
+    }
+    if let Ok(v) = row.try_get::<_, Option<i32>>(idx) {
+        return v.map(|n| PgCell::I64(i64::from(n))).unwrap_or(PgCell::Null);
+    }
+    if let Ok(v) = row.try_get::<_, Option<f64>>(idx) {
+        return v.map(PgCell::F64).unwrap_or(PgCell::Null);
+    }
+    if let Ok(v) = row.try_get::<_, Option<bool>>(idx) {
+        return v.map(PgCell::Bool).unwrap_or(PgCell::Null);
+    }
+    PgCell::Missing
+}
+
+fn cell_text(cell: &PgCell) -> String {
+    match cell {
+        PgCell::Text(s) => s.clone(),
+        PgCell::I64(n) => n.to_string(),
+        PgCell::F64(n) => n.to_string(),
+        PgCell::Bool(b) => b.to_string(),
+        PgCell::Null | PgCell::Missing => String::new(),
+    }
+}
+
+fn cell_optional_text(cell: &PgCell) -> Option<String> {
+    match cell {
+        PgCell::Null | PgCell::Missing => None,
+        other => {
+            let s = cell_text(other);
+            if s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
+        }
+    }
+}
+
+fn cell_u64(cell: &PgCell) -> u64 {
+    match cell {
+        PgCell::I64(n) if *n >= 0 => *n as u64,
+        PgCell::F64(n) if n.is_finite() && *n >= 0.0 => *n as u64,
+        PgCell::Text(s) => s.trim().parse().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn process_info_from_cells(
+    pid: &PgCell,
+    user: &PgCell,
+    host: &PgCell,
+    database: &PgCell,
+    state: &PgCell,
+    time_secs: &PgCell,
+    query: &PgCell,
+) -> ProcessInfo {
+    ProcessInfo {
+        id: cell_u64(pid),
+        user: cell_text(user),
+        host: cell_text(host),
+        database: cell_optional_text(database),
+        command: cell_text(state),
+        time_secs: cell_u64(time_secs),
+        state: cell_optional_text(state),
+        info: cell_optional_text(query),
+    }
+}
+
+fn process_info_from_row(row: &Row) -> ProcessInfo {
+    process_info_from_cells(
+        &read_cell(row, 0),
+        &read_cell(row, 1),
+        &read_cell(row, 2),
+        &read_cell(row, 3),
+        &read_cell(row, 4),
+        &read_cell(row, 5),
+        &read_cell(row, 6),
+    )
 }
 
 fn row_values(row: &Row) -> Vec<Value> {
@@ -479,27 +576,10 @@ impl Connection for PostgresConnection {
     async fn process_list(&self) -> AceResult<Vec<ProcessInfo>> {
         let client = self.client.lock().await;
         let rows = client
-            .query(
-                "SELECT pid, usename, coalesce(client_addr::text,''), datname, state, \
-                 coalesce(EXTRACT(EPOCH FROM (now() - query_start))::bigint,0), query \
-                 FROM pg_stat_activity",
-                &[],
-            )
+            .query(PROCESS_LIST_SQL, &[])
             .await
             .map_err(|e| AceError::Query(e.to_string()))?;
-        Ok(rows
-            .iter()
-            .map(|r| ProcessInfo {
-                id: r.get::<_, i32>(0) as u64,
-                user: r.get(1),
-                host: r.get(2),
-                database: r.get(3),
-                command: r.get::<_, Option<String>>(4).unwrap_or_default(),
-                time_secs: r.get::<_, i64>(5) as u64,
-                state: r.get(4),
-                info: r.get(6),
-            })
-            .collect())
+        Ok(rows.iter().map(process_info_from_row).collect())
     }
 
     async fn kill_query(&self, process_id: u64) -> AceResult<()> {
@@ -528,7 +608,7 @@ impl Connection for PostgresConnection {
             .map_err(|e| AceError::Query(e.to_string()))?;
         let mut map = HashMap::new();
         for r in rows {
-            map.insert(r.get(0), r.get(1));
+            map.insert(cell_text(&read_cell(&r, 0)), cell_text(&read_cell(&r, 1)));
         }
         Ok(map)
     }
@@ -542,7 +622,7 @@ impl Connection for PostgresConnection {
         Ok(rows
             .iter()
             .map(|r| UserPrivilege {
-                user: r.get(0),
+                user: cell_text(&read_cell(r, 0)),
                 host: String::new(),
                 global_privileges: Vec::new(),
                 database_privileges: Vec::new(),
@@ -552,5 +632,68 @@ impl Connection for PostgresConnection {
                 max_user_connections: None,
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cell_optional_text, cell_text, cell_u64, process_info_from_cells, PgCell};
+
+    #[test]
+    fn process_list_cells_tolerate_null_usename_and_int8_pid() {
+        // Kingbase (and idle Postgres backends) can return NULL usename, or a
+        // pid typed as int8. Row::get::<String>/i32 used to panic here.
+        let info = process_info_from_cells(
+            &PgCell::I64(84609),
+            &PgCell::Null,
+            &PgCell::Text("10.0.0.1".into()),
+            &PgCell::Null,
+            &PgCell::Text("idle".into()),
+            &PgCell::I64(12),
+            &PgCell::Null,
+        );
+        assert_eq!(info.id, 84609);
+        assert_eq!(info.user, "");
+        assert_eq!(info.host, "10.0.0.1");
+        assert_eq!(info.database, None);
+        assert_eq!(info.command, "idle");
+        assert_eq!(info.time_secs, 12);
+        assert_eq!(info.state.as_deref(), Some("idle"));
+        assert_eq!(info.info, None);
+    }
+
+    #[test]
+    fn process_list_cells_accept_text_pid_and_missing_types() {
+        let info = process_info_from_cells(
+            &PgCell::Text("42".into()),
+            &PgCell::Text("system".into()),
+            &PgCell::Null,
+            &PgCell::Text("appdb".into()),
+            &PgCell::Missing,
+            &PgCell::F64(3.9),
+            &PgCell::Text("SELECT 1".into()),
+        );
+        assert_eq!(info.id, 42);
+        assert_eq!(info.user, "system");
+        assert_eq!(info.host, "");
+        assert_eq!(info.database.as_deref(), Some("appdb"));
+        assert_eq!(info.command, "");
+        assert_eq!(info.time_secs, 3);
+        assert_eq!(info.state, None);
+        assert_eq!(info.info.as_deref(), Some("SELECT 1"));
+    }
+
+    #[test]
+    fn cell_helpers_do_not_panic_on_null_or_missing() {
+        assert_eq!(cell_text(&PgCell::Null), "");
+        assert_eq!(cell_text(&PgCell::Missing), "");
+        assert_eq!(cell_u64(&PgCell::Null), 0);
+        assert_eq!(cell_u64(&PgCell::I64(-1)), 0);
+        assert_eq!(cell_optional_text(&PgCell::Null), None);
+        assert_eq!(cell_optional_text(&PgCell::Text(String::new())), None);
+        assert_eq!(
+            cell_optional_text(&PgCell::Text("x".into())),
+            Some("x".into())
+        );
     }
 }

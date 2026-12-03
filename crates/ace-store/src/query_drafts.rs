@@ -126,11 +126,6 @@ fn normalize(value: &str) -> String {
     value.trim().to_string()
 }
 
-/// True when any query editor has non-empty, non-whitespace SQL.
-pub fn queries_need_close_prompt<'a>(sqls: impl IntoIterator<Item = &'a str>) -> bool {
-    sqls.into_iter().any(|sql| !sql.trim().is_empty())
-}
-
 pub fn load_query_drafts() -> ace_core::AceResult<QueryDraftStore> {
     ensure_dirs().map_err(|e| ace_core::AceError::Io(e.to_string()))?;
     load_query_drafts_from(&query_drafts_path())
@@ -274,15 +269,6 @@ mod tests {
             query_draft_key(None, &info),
             r"fingerprint:sqlite|tcp||0||file:E:\data\app.db"
         );
-    }
-
-    #[test]
-    fn empty_or_whitespace_sql_does_not_need_a_close_prompt() {
-        assert!(!queries_need_close_prompt([]));
-        assert!(!queries_need_close_prompt([""]));
-        assert!(!queries_need_close_prompt(["   ", "\n\t"]));
-        assert!(queries_need_close_prompt(["   ", "select 1"]));
-        assert!(queries_need_close_prompt(["SELECT * FROM t"]));
     }
 
     #[test]

@@ -18,6 +18,14 @@ pub const TABLE_COLUMNS_SQL: &str = "SELECT c.column_name::text, c.data_type::te
 /// Lists primary-key and unique constraints for a table in schema `$1` named `$2`.
 pub const TABLE_KEY_CONSTRAINTS_SQL: &str = "SELECT tc.constraint_name::text, tc.constraint_type::text, kcu.column_name::text, kcu.ordinal_position::int                  FROM information_schema.table_constraints tc                  JOIN information_schema.key_column_usage kcu                    ON tc.constraint_schema = kcu.constraint_schema                   AND tc.constraint_name = kcu.constraint_name                   AND tc.table_schema = kcu.table_schema                   AND tc.table_name = kcu.table_name                  WHERE tc.table_schema = $1 AND tc.table_name = $2                    AND tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE')                  ORDER BY tc.constraint_type, tc.constraint_name, kcu.ordinal_position";
 
+/// Process list from `pg_stat_activity`.
+///
+/// `usename`/`datname`/`state`/`query` are cast to `text`, and `pid` to
+/// `bigint`. KingbaseES may advertise a non-standard OID for the `name` type,
+/// and may return `pid` as int8; uncast `Row::get` then panics and aborts the
+/// Tokio runtime (originally `connection.rs:494` on `usename`).
+pub const PROCESS_LIST_SQL: &str = "SELECT pid::bigint, usename::text, coalesce(client_addr::text, ''), datname::text, state::text,                  coalesce(EXTRACT(EPOCH FROM (now() - query_start))::bigint, 0), query::text                  FROM pg_stat_activity";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -40,5 +48,17 @@ mod tests {
         assert_ne!([schema], [datname]);
         assert_eq!([schema, table], ["public", "users"]);
         assert_ne!([schema, table][0], datname);
+    }
+
+    #[test]
+    fn process_list_sql_casts_name_and_pid_for_kingbase() {
+        assert!(PROCESS_LIST_SQL.contains("pg_stat_activity"));
+        assert!(PROCESS_LIST_SQL.contains("pid::bigint"));
+        assert!(PROCESS_LIST_SQL.contains("usename::text"));
+        assert!(PROCESS_LIST_SQL.contains("client_addr::text"));
+        assert!(PROCESS_LIST_SQL.contains("datname::text"));
+        assert!(PROCESS_LIST_SQL.contains("state::text"));
+        assert!(PROCESS_LIST_SQL.contains("query::text"));
+        assert!(PROCESS_LIST_SQL.contains("EXTRACT(EPOCH FROM (now() - query_start))::bigint"));
     }
 }
