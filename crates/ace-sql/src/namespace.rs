@@ -198,4 +198,24 @@ mod tests {
         assert!(!database_switch_reconnects(EngineKind::Mysql));
         assert!(!database_switch_reconnects(EngineKind::Sqlite));
     }
+
+    #[test]
+    fn postgres_family_db_switch_must_keep_workspace_visible() {
+        // UI contract used by AceApp::switch_database: these engines reopen a
+        // connection, but the workspace session must stay mounted until the
+        // new connection succeeds. Dropping it first flashes the connection
+        // (home) screen, which is not intentional.
+        for engine in [EngineKind::Postgres, EngineKind::Kingbase] {
+            assert!(
+                database_switch_reconnects(engine),
+                "{engine:?} should reconnect rather than USE a database"
+            );
+        }
+        for engine in [EngineKind::Mysql, EngineKind::MariaDb, EngineKind::Sqlite] {
+            assert!(
+                !database_switch_reconnects(engine),
+                "{engine:?} should switch in place"
+            );
+        }
+    }
 }

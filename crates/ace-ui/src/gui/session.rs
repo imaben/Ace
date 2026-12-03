@@ -861,24 +861,116 @@ impl AceApp {
         cx: &mut Context<Self>,
     ) {
         let tab_id = self.active_tab().id;
+        let already_connecting = self
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .is_some_and(|t| t.draft.connecting);
         let Some(session) = self.active_tab_mut().session.as_mut() else {
             return;
         };
         if session.current_db == database {
             return;
         }
+        // Postgres and Kingbase cannot change database on a live connection, so
+        // Ace opens a new one. Keep the workspace session on screen until that
+        // connection succeeds — clearing it first would flash the connection
+        // (home) screen, and a failed reconnect would leave the user there.
         if database_switch_reconnects(session.info.engine) {
+            if session.loading.objects() || already_connecting {
+                return;
+            }
             let mut info = session.info.clone();
-            info.database = Some(database);
-            let old = session.conn.clone();
-            tokio_rt().spawn(async move {
-                let _ = old.close().await;
-            });
+            info.database = Some(database.clone());
+            let console = session.console.clone();
+            let old_conn = session.conn.clone();
             if let Some(session) = self.active_tab().session.as_ref() {
                 self.save_session_query_draft(session, cx);
             }
-            self.active_tab_mut().session = None;
-            self.connect_tab(tab_id, info, None, window, cx);
+            let Some(session) = self.active_tab_mut().session.as_mut() else {
+                return;
+            };
+            session.loading.begin(
+                LoadingScope::Objects,
+                tf(Msg::LoadingDatabase, &[("name", &database)]),
+            );
+            if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+                tab.draft.connecting = true;
+                tab.draft.form_error = None;
+            }
+            cx.notify();
+
+            let info_for_bg = info.clone();
+            let console_for_bg = console.clone();
+            cx.spawn_in(window, async move |this, cx| {
+                let res = tokio_rt()
+                    .spawn(async move { connect_session(&info_for_bg, console_for_bg).await })
+                    .await
+                    .unwrap_or_else(|e| Err(ace_core::AceError::Connection(e.to_string())));
+
+                this.update_in(cx, |this, window, cx| {
+                    match res {
+                        Ok(bundle) => {
+                            tokio_rt().spawn(async move {
+                                let _ = old_conn.close().await;
+                            });
+                            if let Some(tab) = this.tabs.iter().find(|t| t.id == tab_id) {
+                                if let Some(fav_id) = tab.draft.selected_favorite {
+                                    if let Some(pwd) =
+                                        info.password.as_deref().filter(|s| !s.is_empty())
+                                    {
+                                        let _ = save_password(&fav_id.to_string(), pwd);
+                                    }
+                                    if let Some(spwd) = info
+                                        .ssh
+                                        .as_ref()
+                                        .and_then(|s| s.password.as_deref())
+                                        .filter(|s| !s.is_empty())
+                                    {
+                                        let _ = save_password(&format!("{fav_id}:ssh"), spwd);
+                                    }
+                                }
+                            }
+                            let session = this.build_workspace_session(
+                                tab_id,
+                                info.clone(),
+                                bundle,
+                                console,
+                                window,
+                                cx,
+                            );
+                            if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == tab_id) {
+                                tab.draft.connecting = false;
+                                tab.session = Some(session);
+                            } else {
+                                let conn = session.conn;
+                                tokio_rt().spawn(async move {
+                                    let _ = conn.close().await;
+                                });
+                                cx.notify();
+                                return;
+                            }
+                            if let Some(session) = this.session_by_tab_mut(tab_id) {
+                                let key = session.query_draft_key.clone();
+                                let editor = session.query_editor.clone();
+                                this.restore_query_draft(&editor, &key, window, cx);
+                            }
+                        }
+                        Err(e) => {
+                            if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == tab_id) {
+                                tab.draft.connecting = false;
+                            }
+                            if let Some(s) = this.session_by_tab_mut(tab_id) {
+                                s.loading.end(LoadingScope::Objects);
+                                s.status = e.to_string();
+                            }
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
             return;
         }
         let conn = session.conn.clone();
