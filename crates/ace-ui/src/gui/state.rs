@@ -393,6 +393,7 @@ pub enum ModalState {
         title: String,
         message: String,
         confirm_label: String,
+        sql: Option<String>,
         action: ConfirmAction,
     },
     ConfirmQueryUpdate {
@@ -441,6 +442,15 @@ pub enum ModalState {
     RenameTable {
         old_name: String,
         new_name: Entity<InputState>,
+    },
+    DuplicateTable {
+        old_name: String,
+        new_name: Entity<InputState>,
+        copy_content: bool,
+    },
+    CreateTableSyntax {
+        table: String,
+        sql: String,
     },
     EditColumn {
         table: String,

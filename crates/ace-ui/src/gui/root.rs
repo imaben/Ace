@@ -884,6 +884,37 @@ pub(crate) fn open_main_window(cx: &mut App) {
     opts.window_bounds = Some(WindowBounds::Windowed(bounds));
     opts.window_min_size = Some(size(px(860.), px(540.)));
 
+    open_window_with(opts, cx, None);
+}
+
+/// Open a new Ace window already connected to `snapshot`, with its table selected.
+pub(crate) fn open_connected_window(
+    snapshot: crate::gui::window_tabs::DuplicateTabSnapshot,
+    cx: &mut App,
+) {
+    let mut opts = TitleBar::window_options();
+    if let Some(tb) = opts.titlebar.as_mut() {
+        tb.title = Some("Ace".into());
+    }
+    let window_size = size(px(1260.), px(800.));
+    let mut bounds = Bounds::centered(None, window_size, cx);
+    let existing = cx.windows().len();
+    if existing > 0 {
+        let (dx, dy) = cascade_offset(existing, 28.0);
+        bounds.origin.x += px(dx);
+        bounds.origin.y += px(dy);
+    }
+    opts.window_bounds = Some(WindowBounds::Windowed(bounds));
+    opts.window_min_size = Some(size(px(860.), px(540.)));
+    open_window_with(opts, cx, Some(snapshot));
+    cx.activate(true);
+}
+
+fn open_window_with(
+    opts: WindowOptions,
+    cx: &mut App,
+    snapshot: Option<crate::gui::window_tabs::DuplicateTabSnapshot>,
+) {
     if let Err(err) = open_window(opts, cx, |window, cx| {
         let view = cx.new(|cx| AceApp::new(window, cx));
         crate::gui::query_stash::register_instance(view.downgrade());
@@ -894,6 +925,14 @@ pub(crate) fn open_main_window(cx: &mut App) {
                     .unwrap_or(true)
             }
         });
+        if let Some(snapshot) = snapshot {
+            let tab_id = view.read(cx).active_tab().id;
+            let info = snapshot.info.clone();
+            view.update(cx, |app, cx| {
+                app.load_favorite(&info, window, cx);
+                app.connect_tab(tab_id, info, Some(snapshot), window, cx);
+            });
+        }
         view
     }) {
         tracing::error!("Failed to open Ace window: {err:?}");

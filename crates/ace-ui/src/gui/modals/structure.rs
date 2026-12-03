@@ -5,7 +5,7 @@ use crate::gui::modals::{modal_row, modal_shell};
 use crate::gui::root::AceApp;
 use crate::gui::state::ModalState;
 use crate::gui::theme::Palette;
-use crate::i18n::{t, tf, Msg};
+use crate::i18n::{t, t_str, tf, Msg};
 use ace_sql::schema::{
     column_option_visible, table_option_visible, ColumnOptionId, TableOptionId, CUSTOM_TYPE_OPTION,
 };
@@ -222,6 +222,112 @@ impl AceApp {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.commit_rename_table(window, cx);
                             })),
+                    )
+                    .into_any_element(),
+            ),
+
+            ModalState::DuplicateTable {
+                old_name,
+                new_name,
+                copy_content,
+            } => {
+                let copy_content = *copy_content;
+                modal_shell(
+                    tf(Msg::DuplicateTableTitle, &[("old", old_name)]),
+                    px(440.),
+                    p,
+                    cx,
+                    v_flex()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_secondary)
+                                .child(tf(Msg::DuplicateTableTo, &[("old", old_name)])),
+                        )
+                        .child(Input::new(new_name).with_size(CONTROL_SIZE))
+                        .child(
+                            Checkbox::new("dup-content")
+                                .with_size(CONTROL_SIZE)
+                                .label(t(Msg::CopyTableContent))
+                                .checked(copy_content)
+                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                    if let Some(ModalState::DuplicateTable {
+                                        copy_content, ..
+                                    }) = this.modal.as_mut()
+                                    {
+                                        *copy_content = *checked;
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(
+                            Button::new("dup-cancel")
+                                .outline()
+                                .small()
+                                .label(t(Msg::Cancel))
+                                .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+                        )
+                        .child(
+                            Button::new("dup-ok")
+                                .primary()
+                                .small()
+                                .label(t(Msg::Duplicate))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.commit_duplicate_table(window, cx);
+                                })),
+                        )
+                        .into_any_element(),
+                )
+            }
+
+            ModalState::CreateTableSyntax { table, sql } => modal_shell(
+                tf(Msg::ShowCreateTableTitle, &[("table", table)]),
+                px(640.),
+                p,
+                cx,
+                div()
+                    .w_full()
+                    .max_h(px(360.))
+                    .p(px(10.))
+                    .rounded(px(6.))
+                    .bg(p.surface_subtle)
+                    .border_1()
+                    .border_color(p.border)
+                    .overflow_y_scrollbar()
+                    .font_family("Menlo")
+                    .text_xs()
+                    .text_color(p.text)
+                    .child(sql.clone())
+                    .into_any_element(),
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(
+                        Button::new("cts-copy")
+                            .outline()
+                            .small()
+                            .label(t(Msg::CopySyntax))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(ModalState::CreateTableSyntax { sql, .. }) = &this.modal
+                                {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(sql.clone()));
+                                    this.set_session_status(t_str(Msg::CopiedCreateSyntax), cx);
+                                }
+                            })),
+                    )
+                    .child(
+                        Button::new("cts-ok")
+                            .primary()
+                            .small()
+                            .label(t(Msg::Ok))
+                            .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
                     .into_any_element(),
             ),

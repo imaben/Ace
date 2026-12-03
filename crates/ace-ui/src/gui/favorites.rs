@@ -342,6 +342,7 @@ impl AceApp {
                 title: t_str(Msg::DeleteFavorite).to_string(),
                 message: t_str(Msg::DeleteFavoriteMessage).to_string(),
                 confirm_label: t_str(Msg::Delete).to_string(),
+                sql: None,
                 action: ConfirmAction::DeleteFavorite(id),
             });
             cx.notify();

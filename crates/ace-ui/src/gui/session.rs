@@ -14,7 +14,7 @@ use crate::gui::sql_highlight::sql_highlighter_factory;
 use crate::gui::state::{
     LoadingScope, LoadingTracker, QueryDrawerTab, WorkspaceSession, DEFAULT_PAGE_SIZE,
 };
-use crate::gui::window_tabs::DuplicateTabSnapshot;
+use crate::gui::window_tabs::{snapshot_for_duplicate, DuplicateTabSnapshot};
 use crate::i18n::{filter_ops_localized, t, t_str, tf, Msg};
 use crate::views::MainViewTab;
 use ace_core::{
@@ -1328,17 +1328,68 @@ impl AceApp {
             return;
         };
         let db = s.object_schema().to_string();
-        let key = (db.clone(), table.clone());
+        self.toggle_pin_table(&db, &table, cx);
+    }
+
+    pub(crate) fn toggle_pin_table(&mut self, db: &str, table: &str, cx: &mut Context<Self>) {
+        let key = (db.to_string(), table.to_string());
         if let Ok(store) = HistoryStore::open() {
             if self.pinned_tables.contains(&key) {
-                let _ = store.unpin_table(&db, &table);
+                let _ = store.unpin_table(db, table);
                 self.pinned_tables.retain(|p| p != &key);
             } else {
-                let _ = store.pin_table(&db, &table);
+                let _ = store.pin_table(db, table);
                 self.pinned_tables.push(key);
             }
         }
         cx.notify();
+    }
+
+    pub(crate) fn unpin_table_if_pinned(&mut self, db: &str, table: &str) {
+        let key = (db.to_string(), table.to_string());
+        if !self.pinned_tables.contains(&key) {
+            return;
+        }
+        if let Ok(store) = HistoryStore::open() {
+            let _ = store.unpin_table(db, table);
+        }
+        self.pinned_tables.retain(|p| p != &key);
+    }
+
+    pub(crate) fn retarget_pinned_table(&mut self, db: &str, old_name: &str, new_name: &str) {
+        let old = (db.to_string(), old_name.to_string());
+        if !self.pinned_tables.contains(&old) {
+            return;
+        }
+        if let Ok(store) = HistoryStore::open() {
+            let _ = store.unpin_table(db, old_name);
+            let _ = store.pin_table(db, new_name);
+        }
+        self.pinned_tables.retain(|p| p != &old);
+        let new = (db.to_string(), new_name.to_string());
+        if !self.pinned_tables.contains(&new) {
+            self.pinned_tables.push(new);
+        }
+    }
+
+    pub(crate) fn copy_table_name(&mut self, database: &str, table: &str, cx: &mut Context<Self>) {
+        let text = crate::gui::table_list_menu::copy_table_name_text(database, table);
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.set_session_status(t_str(Msg::TableNameCopied), cx);
+    }
+
+    pub(crate) fn open_table_in_new_window(&mut self, table: String, cx: &mut Context<Self>) {
+        let Some(session) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let snapshot = snapshot_for_duplicate(
+            &session.info,
+            &session.current_db,
+            Some(table),
+            MainViewTab::Content,
+            String::new(),
+        );
+        crate::gui::root::open_connected_window(snapshot, cx);
     }
 }
 

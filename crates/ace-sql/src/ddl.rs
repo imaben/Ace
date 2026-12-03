@@ -778,6 +778,170 @@ pub fn truncate_table_sql(engine: EngineKind, schema: &str, table: &str) -> Stri
     }
 }
 
+/// Rewrite the table identifier in a `CREATE TABLE` statement so it creates
+/// `new_table` instead. `IF NOT EXISTS` is dropped so a colliding name errors
+/// instead of silently doing nothing.
+pub fn rewrite_create_table_name(
+    create_sql: &str,
+    new_table: &str,
+    engine: EngineKind,
+) -> Option<String> {
+    let s = create_sql.trim();
+    let mut i = 0;
+    i = skip_ws(s, i);
+    if !starts_keyword(s, i, "CREATE") {
+        return None;
+    }
+    i += "CREATE".len();
+    i = skip_ws(s, i);
+    if !starts_keyword(s, i, "TABLE") {
+        return None;
+    }
+    i += "TABLE".len();
+    i = skip_ws(s, i);
+    if starts_keyword(s, i, "IF") {
+        i += "IF".len();
+        i = skip_ws(s, i);
+        if !starts_keyword(s, i, "NOT") {
+            return None;
+        }
+        i += "NOT".len();
+        i = skip_ws(s, i);
+        if !starts_keyword(s, i, "EXISTS") {
+            return None;
+        }
+        i += "EXISTS".len();
+        i = skip_ws(s, i);
+    }
+    // Optional schema qualifier, then the table name.
+    let (_, mut after_name) = parse_sql_ident(s, i)?;
+    let maybe_dot = skip_ws(s, after_name);
+    if maybe_dot < s.len() && s[maybe_dot..].starts_with('.') {
+        after_name = maybe_dot + 1;
+        after_name = skip_ws(s, after_name);
+        let (_, end) = parse_sql_ident(s, after_name)?;
+        after_name = end;
+    }
+    let rest = &s[after_name..];
+    Some(format!(
+        "CREATE TABLE {}{}",
+        quote_ident(engine, new_table),
+        rest
+    ))
+}
+
+/// Dialect-aware statements that duplicate `from` as `to`.
+///
+/// MySQL/MariaDB use `CREATE TABLE ... LIKE`. PostgreSQL and Kingbase use
+/// `CREATE TABLE ... (LIKE ... INCLUDING ALL)`. SQLite rewrites a provided
+/// `CREATE TABLE` statement when possible, otherwise falls back to
+/// `CREATE TABLE ... AS SELECT`.
+pub fn duplicate_table_sqls(
+    engine: EngineKind,
+    schema: &str,
+    from: &str,
+    to: &str,
+    copy_content: bool,
+    source_create_sql: Option<&str>,
+) -> Result<Vec<String>, DdlError> {
+    if from.trim().is_empty() || to.trim().is_empty() {
+        return Err(DdlError::EmptyName);
+    }
+    let dest = qualify(engine, schema, to);
+    let src = qualify(engine, schema, from);
+    let mut sqls = Vec::new();
+    let mut content_already_copied = false;
+    match engine {
+        EngineKind::Mysql | EngineKind::MariaDb => {
+            sqls.push(format!("CREATE TABLE {dest} LIKE {src}"));
+        }
+        EngineKind::Postgres | EngineKind::Kingbase => {
+            sqls.push(format!("CREATE TABLE {dest} (LIKE {src} INCLUDING ALL)"));
+        }
+        EngineKind::Sqlite => {
+            if let Some(rewritten) =
+                source_create_sql.and_then(|ddl| rewrite_create_table_name(ddl, to, engine))
+            {
+                sqls.push(rewritten);
+            } else if copy_content {
+                sqls.push(format!("CREATE TABLE {dest} AS SELECT * FROM {src}"));
+                content_already_copied = true;
+            } else {
+                sqls.push(format!(
+                    "CREATE TABLE {dest} AS SELECT * FROM {src} WHERE 0"
+                ));
+            }
+        }
+    }
+    if copy_content && !content_already_copied {
+        sqls.push(format!("INSERT INTO {dest} SELECT * FROM {src}"));
+    }
+    Ok(sqls)
+}
+
+fn skip_ws(s: &str, i: usize) -> usize {
+    s[i..]
+        .char_indices()
+        .find(|(_, c)| !c.is_whitespace())
+        .map(|(off, _)| i + off)
+        .unwrap_or(s.len())
+}
+
+fn starts_keyword(s: &str, i: usize, kw: &str) -> bool {
+    let rest = match s.get(i..) {
+        Some(r) => r,
+        None => return false,
+    };
+    if rest.len() < kw.len() || !rest[..kw.len()].eq_ignore_ascii_case(kw) {
+        return false;
+    }
+    match rest[kw.len()..].chars().next() {
+        Some(c) if c.is_ascii_alphanumeric() || c == '_' => false,
+        _ => true,
+    }
+}
+
+fn parse_sql_ident(s: &str, i: usize) -> Option<(String, usize)> {
+    let rest = s.get(i..)?;
+    let mut chars = rest.char_indices();
+    let (_, first) = chars.next()?;
+    if first == '`' || first == '"' {
+        let quote = first;
+        let mut name = String::new();
+        let mut out_end = None;
+        while let Some((off, ch)) = chars.next() {
+            if ch == quote {
+                if rest[off + quote.len_utf8()..].starts_with(quote) {
+                    name.push(quote);
+                    let _ = chars.next();
+                } else {
+                    out_end = Some(i + off + quote.len_utf8());
+                    break;
+                }
+            } else {
+                name.push(ch);
+            }
+        }
+        return Some((name, out_end?));
+    }
+    if first == '[' {
+        let close = rest.find(']')?;
+        return Some((rest[1..close].to_string(), i + close + 1));
+    }
+    if !first.is_ascii_alphabetic() && first != '_' {
+        return None;
+    }
+    let mut end = first.len_utf8();
+    for (off, ch) in chars {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '$' {
+            end = off + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    Some((rest[..end].to_string(), i + end))
+}
+
 pub fn drop_column_sql(engine: EngineKind, schema: &str, table: &str, column: &str) -> String {
     format!(
         "ALTER TABLE {} DROP COLUMN {}",
@@ -1494,6 +1658,157 @@ mod tests {
         assert_ne!(
             qualify(EngineKind::Postgres, "public", "users"),
             qualify(EngineKind::Postgres, "appdb", "users")
+        );
+    }
+
+    #[test]
+    fn rewrite_create_table_name_handles_quotes_and_if_not_exists() {
+        assert_eq!(
+            rewrite_create_table_name(
+                "CREATE TABLE items (id INTEGER PRIMARY KEY)",
+                "items_copy",
+                EngineKind::Sqlite,
+            )
+            .as_deref(),
+            Some("CREATE TABLE \"items_copy\" (id INTEGER PRIMARY KEY)")
+        );
+        assert_eq!(
+            rewrite_create_table_name(
+                "CREATE TABLE IF NOT EXISTS \"items\" (\n  \"id\" INTEGER\n)",
+                "items_copy",
+                EngineKind::Sqlite,
+            )
+            .as_deref(),
+            Some("CREATE TABLE \"items_copy\" (\n  \"id\" INTEGER\n)")
+        );
+        assert_eq!(
+            rewrite_create_table_name(
+                "create table main.`it``ems` (id int)",
+                "new",
+                EngineKind::Mysql,
+            )
+            .as_deref(),
+            Some("CREATE TABLE `new` (id int)")
+        );
+        assert_eq!(
+            rewrite_create_table_name("SELECT 1", "x", EngineKind::Sqlite),
+            None
+        );
+    }
+
+    #[test]
+    fn duplicate_table_sqls_are_dialect_specific() {
+        assert_eq!(
+            duplicate_table_sqls(
+                EngineKind::Mysql,
+                "shop",
+                "items",
+                "items_copy",
+                false,
+                None,
+            )
+            .unwrap(),
+            ["CREATE TABLE `shop`.`items_copy` LIKE `shop`.`items`"]
+        );
+        assert_eq!(
+            duplicate_table_sqls(EngineKind::Mysql, "shop", "items", "items_copy", true, None,)
+                .unwrap(),
+            [
+                "CREATE TABLE `shop`.`items_copy` LIKE `shop`.`items`",
+                "INSERT INTO `shop`.`items_copy` SELECT * FROM `shop`.`items`",
+            ]
+        );
+        assert_eq!(
+            duplicate_table_sqls(
+                EngineKind::Postgres,
+                "public",
+                "items",
+                "items_copy",
+                true,
+                None,
+            )
+            .unwrap(),
+            [
+                "CREATE TABLE \"public\".\"items_copy\" (LIKE \"public\".\"items\" INCLUDING ALL)",
+                "INSERT INTO \"public\".\"items_copy\" SELECT * FROM \"public\".\"items\"",
+            ]
+        );
+        assert_eq!(
+            duplicate_table_sqls(
+                EngineKind::Kingbase,
+                "public",
+                "items",
+                "items_copy",
+                false,
+                None,
+            )
+            .unwrap(),
+            ["CREATE TABLE \"public\".\"items_copy\" (LIKE \"public\".\"items\" INCLUDING ALL)"]
+        );
+        assert_eq!(
+            duplicate_table_sqls(
+                EngineKind::Sqlite,
+                "main",
+                "items",
+                "items_copy",
+                true,
+                Some("CREATE TABLE \"items\" (id INTEGER PRIMARY KEY)"),
+            )
+            .unwrap(),
+            [
+                "CREATE TABLE \"items_copy\" (id INTEGER PRIMARY KEY)",
+                "INSERT INTO \"items_copy\" SELECT * FROM \"items\"",
+            ]
+        );
+        assert_eq!(
+            duplicate_table_sqls(
+                EngineKind::Sqlite,
+                "main",
+                "items",
+                "items_copy",
+                false,
+                None,
+            )
+            .unwrap(),
+            ["CREATE TABLE \"items_copy\" AS SELECT * FROM \"items\" WHERE 0"]
+        );
+        assert_eq!(
+            duplicate_table_sqls(
+                EngineKind::Sqlite,
+                "main",
+                "items",
+                "items_copy",
+                true,
+                None,
+            )
+            .unwrap(),
+            ["CREATE TABLE \"items_copy\" AS SELECT * FROM \"items\""]
+        );
+        assert!(
+            duplicate_table_sqls(EngineKind::Mysql, "shop", "items", "", false, None,).is_err()
+        );
+    }
+
+    #[test]
+    fn duplicate_and_drop_quote_special_identifiers() {
+        assert_eq!(
+            duplicate_table_sqls(EngineKind::Mysql, "db`name", "tbl`a", "tbl`b", false, None,)
+                .unwrap(),
+            ["CREATE TABLE `db``name`.`tbl``b` LIKE `db``name`.`tbl``a`"]
+        );
+        assert_eq!(
+            duplicate_table_sqls(
+                EngineKind::Postgres,
+                "pub\"lic",
+                "it\"ems",
+                "copy",
+                false,
+                None,
+            )
+            .unwrap(),
+            [
+                "CREATE TABLE \"pub\"\"lic\".\"copy\" (LIKE \"pub\"\"lic\".\"it\"\"ems\" INCLUDING ALL)"
+            ]
         );
     }
 }

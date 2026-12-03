@@ -9,7 +9,7 @@ use crate::gui::root::{
     new_input, new_select, new_textarea, read_input_val, read_select, replace_select_items,
     set_input_placeholder, set_input_val, AceApp,
 };
-use crate::gui::runtime::{exec_single_sql, load_ddl_catalog, tokio_rt};
+use crate::gui::runtime::{exec_single_sql, fetch_structure, load_ddl_catalog, tokio_rt};
 use crate::gui::state::{ConfirmAction, LoadingScope, ModalState};
 use crate::i18n::{t, t_str, tf, Msg};
 use ace_core::AceResult;
@@ -113,10 +113,16 @@ impl AceApp {
         else {
             return;
         };
+        let sql = self
+            .active_tab()
+            .session
+            .as_ref()
+            .and_then(|s| ace_sql::drop_database_sql(s.info.engine, &db).ok());
         self.modal = Some(ModalState::Confirm {
             title: tf(Msg::DropDatabaseTitle, &[("db", &db)]),
             message: tf(Msg::DropDatabaseMessage, &[("db", &db)]),
             confirm_label: t_str(Msg::DropDatabase).to_string(),
+            sql,
             action: ConfirmAction::DropDatabase(db),
         });
         cx.notify();
@@ -357,6 +363,15 @@ impl AceApp {
         else {
             return;
         };
+        self.open_rename_table_modal_for(tbl, window, cx);
+    }
+
+    pub(crate) fn open_rename_table_modal_for(
+        &mut self,
+        tbl: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.modal = Some(ModalState::RenameTable {
             old_name: tbl.clone(),
             new_name: new_input(window, cx, tbl, t(Msg::NewTableName), false),
@@ -388,16 +403,23 @@ impl AceApp {
                 .await
                 .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
             this.update_in(cx, |this, window, cx| {
+                let mut renamed = false;
+                let mut schema = String::new();
                 if let Some(s) = this.session_by_tab_mut(tab_id) {
                     s.loading.end(LoadingScope::Objects);
                     match res {
                         Ok(_) => {
                             s.status = tf(Msg::RenamedTo, &[("name", &new_tbl)]);
-                            this.refresh_current_database_objects(window, cx);
-                            this.select_table(new_tbl, window, cx);
+                            schema = s.object_schema().to_string();
+                            renamed = true;
                         }
                         Err(e) => s.status = tf(Msg::RenameFailed, &[("error", &e.to_string())]),
                     }
+                }
+                if renamed {
+                    this.retarget_pinned_table(&schema, &old_name, &new_tbl);
+                    this.refresh_current_database_objects(window, cx);
+                    this.select_table(new_tbl, window, cx);
                 }
                 cx.notify();
             })
@@ -415,10 +437,43 @@ impl AceApp {
         else {
             return;
         };
+        self.request_drop_table(tbl, cx);
+    }
+
+    pub(crate) fn request_drop_table(&mut self, tbl: String, cx: &mut Context<Self>) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let is_view = s
+            .objects
+            .iter()
+            .any(|o| o.name == tbl && o.kind == ace_driver::meta::ObjectKind::View);
+        let sql = if is_view {
+            format!(
+                "DROP VIEW {}",
+                ace_sql::qualify(s.info.engine, s.object_schema(), &tbl)
+            )
+        } else {
+            ace_sql::drop_table_sql(s.info.engine, s.object_schema(), &tbl)
+        };
+        let (title, message, label) = if is_view {
+            (
+                tf(Msg::DropViewTitle, &[("table", &tbl)]),
+                tf(Msg::DropViewMessage, &[("table", &tbl)]),
+                t_str(Msg::DropView).to_string(),
+            )
+        } else {
+            (
+                tf(Msg::DropTableTitle, &[("table", &tbl)]),
+                tf(Msg::DropTableMessage, &[("table", &tbl)]),
+                t_str(Msg::DropTable).to_string(),
+            )
+        };
         self.modal = Some(ModalState::Confirm {
-            title: tf(Msg::DropTableTitle, &[("table", &tbl)]),
-            message: tf(Msg::DropTableMessage, &[("table", &tbl)]),
-            confirm_label: t_str(Msg::DropTable).to_string(),
+            title,
+            message,
+            confirm_label: label,
+            sql: Some(sql),
             action: ConfirmAction::DropTable(tbl),
         });
         cx.notify();
@@ -433,13 +488,193 @@ impl AceApp {
         else {
             return;
         };
+        self.request_truncate_table(tbl, cx);
+    }
+
+    pub(crate) fn request_truncate_table(&mut self, tbl: String, cx: &mut Context<Self>) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let sql = ace_sql::truncate_table_sql(s.info.engine, s.object_schema(), &tbl);
         self.modal = Some(ModalState::Confirm {
             title: tf(Msg::TruncateTableTitle, &[("table", &tbl)]),
             message: tf(Msg::TruncateTableMessage, &[("table", &tbl)]),
             confirm_label: t_str(Msg::Truncate).to_string(),
+            sql: Some(sql),
             action: ConfirmAction::TruncateTable(tbl),
         });
         cx.notify();
+    }
+
+    pub(crate) fn open_duplicate_table_modal_for(
+        &mut self,
+        tbl: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let default_name = crate::gui::table_list_menu::default_duplicate_table_name(&tbl);
+        self.modal = Some(ModalState::DuplicateTable {
+            old_name: tbl,
+            new_name: new_input(window, cx, default_name, t(Msg::NewTableName), false),
+            copy_content: false,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn commit_duplicate_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ModalState::DuplicateTable {
+            old_name,
+            new_name,
+            copy_content,
+        }) = self.modal.take()
+        else {
+            return;
+        };
+        let new_tbl = read_input_val(&new_name, cx).trim().to_string();
+        if new_tbl.is_empty() || new_tbl == old_name {
+            return;
+        }
+        let tab_id = self.active_tab().id;
+        let Some(s) = self.active_tab_mut().session.as_mut() else {
+            return;
+        };
+        let create_sql = s
+            .table_meta
+            .as_ref()
+            .filter(|m| m.name == old_name)
+            .and_then(|m| m.create_sql.clone());
+        let sqls = match ace_sql::duplicate_table_sqls(
+            s.info.engine,
+            s.object_schema(),
+            &old_name,
+            &new_tbl,
+            copy_content,
+            create_sql.as_deref(),
+        ) {
+            Ok(sqls) => sqls,
+            Err(e) => {
+                s.status = tf(Msg::DuplicateTableFailed, &[("error", &e.to_string())]);
+                cx.notify();
+                return;
+            }
+        };
+        let conn = s.conn.clone();
+        s.loading
+            .begin(LoadingScope::Objects, t_str(Msg::DuplicatingTable));
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let res = tokio_rt()
+                .spawn(async move {
+                    for sql in &sqls {
+                        exec_single_sql(&conn, sql).await?;
+                    }
+                    AceResult::Ok(())
+                })
+                .await
+                .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
+            this.update_in(cx, |this, window, cx| {
+                if let Some(s) = this.session_by_tab_mut(tab_id) {
+                    s.loading.end(LoadingScope::Objects);
+                    match res {
+                        Ok(_) => {
+                            s.status = tf(
+                                Msg::TableDuplicated,
+                                &[("from", &old_name), ("to", &new_tbl)],
+                            );
+                            this.refresh_current_database_objects(window, cx);
+                            this.select_table(new_tbl, window, cx);
+                        }
+                        Err(e) => {
+                            s.status = tf(Msg::DuplicateTableFailed, &[("error", &e.to_string())])
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn show_or_copy_create_table_syntax(
+        &mut self,
+        table: String,
+        copy_only: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        let cached = s
+            .table_meta
+            .as_ref()
+            .filter(|m| m.name == table)
+            .and_then(|m| m.create_sql.clone())
+            .filter(|sql| !sql.is_empty() && sql != "—");
+        if let Some(sql) = cached {
+            self.finish_create_table_syntax(table, sql, copy_only, cx);
+            return;
+        }
+        let conn = s.conn.clone();
+        let db = s.object_schema().to_string();
+        let tbl = table.clone();
+        let tab_id = self.active_tab().id;
+        if let Some(s) = self.active_tab_mut().session.as_mut() {
+            s.loading
+                .begin(LoadingScope::Structure, t_str(Msg::FetchingCreateSyntax));
+        }
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let res = tokio_rt()
+                .spawn(async move { fetch_structure(&conn, &db, &tbl).await })
+                .await
+                .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
+            this.update_in(cx, |this, _window, cx| {
+                if let Some(s) = this.session_by_tab_mut(tab_id) {
+                    s.loading.end(LoadingScope::Structure);
+                }
+                match res {
+                    Ok((meta, _)) => {
+                        if let Some(sql) =
+                            meta.create_sql.filter(|sql| !sql.is_empty() && sql != "—")
+                        {
+                            this.finish_create_table_syntax(table, sql, copy_only, cx);
+                        } else if let Some(s) = this.session_by_tab_mut(tab_id) {
+                            s.status = tf(Msg::CreateTableSyntaxUnavailable, &[("table", &table)]);
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(s) = this.session_by_tab_mut(tab_id) {
+                            s.status = tf(
+                                Msg::CreateTableSyntaxUnavailable,
+                                &[("table", &format!("{table}: {e}"))],
+                            );
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn finish_create_table_syntax(
+        &mut self,
+        table: String,
+        sql: String,
+        copy_only: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if copy_only {
+            cx.write_to_clipboard(ClipboardItem::new_string(sql));
+            self.set_session_status(t_str(Msg::CopiedCreateSyntax), cx);
+        } else {
+            self.modal = Some(ModalState::CreateTableSyntax { table, sql });
+            cx.notify();
+        }
     }
 
     pub(crate) fn inherited_table_charset_collation(&self) -> (Option<String>, Option<String>) {
@@ -795,6 +1030,7 @@ impl AceApp {
                 &[("column", &col), ("table", &table)],
             ),
             confirm_label: t_str(Msg::DropColumn).to_string(),
+            sql: None,
             action: ConfirmAction::DropColumn { table, column: col },
         });
         cx.notify();
@@ -886,6 +1122,7 @@ impl AceApp {
                 &[("name", &idx_name), ("table", &table)],
             ),
             confirm_label: t_str(Msg::DropIndex).to_string(),
+            sql: None,
             action: ConfirmAction::DropIndex {
                 table,
                 index: idx_name,
@@ -1026,6 +1263,7 @@ impl AceApp {
                 &[("name", &fk_name), ("table", &table)],
             ),
             confirm_label: t_str(Msg::DropForeignKey).to_string(),
+            sql: None,
             action: ConfirmAction::DropForeignKey {
                 table,
                 constraint: fk_name,
@@ -1112,6 +1350,7 @@ impl AceApp {
             title: tf(Msg::DropTriggerTitle, &[("name", &trigger)]),
             message: tf(Msg::DropTriggerMessage, &[("name", &trigger)]),
             confirm_label: t_str(Msg::DropTrigger).to_string(),
+            sql: None,
             action: ConfirmAction::DropTrigger { table, trigger },
         });
         cx.notify();

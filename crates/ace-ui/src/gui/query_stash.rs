@@ -130,6 +130,7 @@ impl AceApp {
                 title: t_str(Msg::QuitWithQueriesTitle).to_string(),
                 message: t_str(Msg::QuitWithQueriesMessage).to_string(),
                 confirm_label: t_str(Msg::QuitWithQueriesConfirm).to_string(),
+                sql: None,
                 action: ConfirmAction::QuitApp,
             }
         } else {
@@ -137,6 +138,7 @@ impl AceApp {
                 title: t_str(Msg::CloseWindowTitle).to_string(),
                 message: t_str(Msg::CloseWindowMessage).to_string(),
                 confirm_label: t_str(Msg::CloseWindowConfirm).to_string(),
+                sql: None,
                 action: ConfirmAction::CloseWindow,
             }
         });

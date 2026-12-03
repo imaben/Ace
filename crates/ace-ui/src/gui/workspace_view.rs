@@ -13,14 +13,18 @@ use crate::gui::window_tabs::can_close_tab;
 use crate::i18n::{current_locale, t, t_str, tf, Locale, Msg};
 use crate::views::MainViewTab;
 use ace_driver::meta::ObjectKind;
+use ace_io::ExportFormat;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, Input};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::Select;
 use gpui_kit::component::table::DataTable;
-use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, Sizable as _, TitleBar};
+use gpui_kit::component::{
+    h_flex, v_flex, Disableable as _, Icon, Sizable as _, StyleSized as _, TitleBar,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -506,41 +510,20 @@ impl AceApp {
         p: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let filter = session
-            .object_filter
-            .read(cx)
-            .value()
-            .to_string()
-            .to_lowercase();
+        let filter = session.object_filter.read(cx).value().to_string();
         let db = session.object_schema().to_string();
         let selected_table = session.selected_table.as_deref();
-
-        let filtered: Vec<_> = session
-            .objects
-            .iter()
-            .filter(|o| filter.is_empty() || o.name.to_lowercase().contains(&filter))
-            .collect();
-
-        let mut pinned_objs = Vec::new();
-        let mut tables = Vec::new();
-        let mut views = Vec::new();
-        let mut routines = Vec::new();
-
-        for obj in &filtered {
-            let is_pinned = self
-                .pinned_tables
-                .iter()
-                .any(|(d, t)| d == &db && t == &obj.name);
-            if is_pinned {
-                pinned_objs.push(*obj);
-            }
-            match obj.kind {
-                ObjectKind::Table => tables.push(*obj),
-                ObjectKind::View => views.push(*obj),
-                ObjectKind::Procedure | ObjectKind::Function => routines.push(*obj),
-                _ => tables.push(*obj),
-            }
-        }
+        let sections = crate::gui::table_list_menu::partition_sidebar_objects(
+            &session.objects,
+            &self.pinned_tables,
+            &db,
+            &filter,
+        );
+        let pinned_objs = sections.pinned;
+        let tables = sections.tables;
+        let views = sections.views;
+        let routines = sections.routines;
+        let app = cx.entity();
 
         let mut rows: Vec<AnyElement> = Vec::new();
 
@@ -575,6 +558,11 @@ impl AceApp {
                 };
                 let rows_hint = obj.rows_estimate.map(format_compact_count);
                 let click_name = name.clone();
+                let menu_name = name.clone();
+                let menu_db = db.clone();
+                let menu_kind = obj.kind;
+                let menu_pinned = is_pin;
+                let menu_app = app.clone();
 
                 rows.push(
                     h_flex()
@@ -591,6 +579,29 @@ impl AceApp {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.select_table(click_name.clone(), window, cx);
                         }))
+                        .context_menu(move |menu, window, cx| {
+                            let current = menu_app
+                                .read(cx)
+                                .active_tab()
+                                .session
+                                .as_ref()
+                                .and_then(|s| s.selected_table.clone());
+                            if current.as_deref() != Some(menu_name.as_str()) {
+                                menu_app.update(cx, |this, cx| {
+                                    this.select_table(menu_name.clone(), window, cx);
+                                });
+                            }
+                            table_list_context_menu(
+                                menu,
+                                window,
+                                cx,
+                                menu_app.clone(),
+                                menu_db.clone(),
+                                menu_name.clone(),
+                                menu_kind,
+                                menu_pinned,
+                            )
+                        })
                         .child(Icon::new(icon).size(px(12.)).text_color(if is_sel {
                             p.accent
                         } else {
@@ -1203,15 +1214,10 @@ impl AceApp {
                             })),
                     )
                     .when(selected_rows > 0, |el| {
-                        el.child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(p.text_muted)
-                                .child(tf(
-                                    Msg::QueryRowsSelected,
-                                    &[("count", &selected_rows.to_string())],
-                                )),
-                        )
+                        el.child(div().text_size(px(11.)).text_color(p.text_muted).child(tf(
+                            Msg::QueryRowsSelected,
+                            &[("count", &selected_rows.to_string())],
+                        )))
                     })
                     .child(div().flex_1())
                     // Page size selector
@@ -2000,13 +2006,12 @@ impl AceApp {
                                 .child(div().flex_1())
                                 .when(selected_rows > 0, |el| {
                                     el.child(
-                                        div()
-                                            .text_size(px(11.))
-                                            .text_color(p.text_muted)
-                                            .child(tf(
+                                        div().text_size(px(11.)).text_color(p.text_muted).child(
+                                            tf(
                                                 Msg::QueryRowsSelected,
                                                 &[("count", &selected_rows.to_string())],
-                                            )),
+                                            ),
+                                        ),
                                     )
                                 }),
                         )
@@ -2550,4 +2555,143 @@ fn one_line_trim(s: &str, max: usize) -> String {
     } else {
         flat
     }
+}
+
+/// PopupMenu hardcodes .text_sm() and has no Sizable impl in gpui-component
+/// 0.10, so the default menu is one step larger than Ace chrome (CONTROL_SIZE
+/// is Size::XSmall, mapped to text_xs). Render item labels with that control size.
+fn xsmall_popup_item(label: impl Into<SharedString>) -> PopupMenuItem {
+    let label = label.into();
+    let shown = label.clone();
+    PopupMenuItem::element(move |_, _| div().button_text_size(CONTROL_SIZE).child(shown.clone()))
+}
+
+fn table_list_context_menu(
+    menu: gpui_kit::component::menu::PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<gpui_kit::component::menu::PopupMenu>,
+    app: Entity<AceApp>,
+    database: String,
+    table: String,
+    kind: ObjectKind,
+    is_pinned: bool,
+) -> gpui_kit::component::menu::PopupMenu {
+    let is_table = kind == ObjectKind::Table;
+    let is_relation = matches!(kind, ObjectKind::Table | ObjectKind::View);
+    let pin_label = if is_pinned {
+        t(Msg::UnpinTable)
+    } else {
+        t(Msg::PinTable)
+    };
+
+    fn act(
+        app: Entity<AceApp>,
+        table: String,
+        f: impl Fn(&mut AceApp, String, &mut Window, &mut Context<AceApp>) + 'static,
+    ) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
+        move |_, window, cx| {
+            let table = table.clone();
+            app.update(cx, |this, cx| f(this, table, window, cx));
+        }
+    }
+
+    menu.item(xsmall_popup_item(t(Msg::CopyTableName)).on_click({
+        let app = app.clone();
+        let database = database.clone();
+        let table = table.clone();
+        move |_, _, cx| {
+            app.update(cx, |this, cx| {
+                this.copy_table_name(&database, &table, cx);
+            });
+        }
+    }))
+    .item(xsmall_popup_item(t(Msg::RenameTableEllipsis)).on_click(act(
+        app.clone(),
+        table.clone(),
+        |this, table, window, cx| this.open_rename_table_modal_for(table, window, cx),
+    )))
+    .item(
+        xsmall_popup_item(t(Msg::DuplicateTableEllipsis))
+            .disabled(!is_table)
+            .on_click(act(
+                app.clone(),
+                table.clone(),
+                |this, table, window, cx| this.open_duplicate_table_modal_for(table, window, cx),
+            )),
+    )
+    .separator()
+    .item(
+        xsmall_popup_item(t(Msg::TruncateTableEllipsis))
+            .disabled(!is_table)
+            .on_click(act(app.clone(), table.clone(), |this, table, _, cx| {
+                this.request_truncate_table(table, cx)
+            })),
+    )
+    .item(
+        xsmall_popup_item(t(Msg::DeleteTableEllipsis))
+            .disabled(!is_relation)
+            .on_click(act(app.clone(), table.clone(), |this, table, _, cx| {
+                this.request_drop_table(table, cx)
+            })),
+    )
+    .separator()
+    .item(xsmall_popup_item(pin_label).on_click({
+        let app = app.clone();
+        let database = database.clone();
+        let table = table.clone();
+        move |_, _, cx| {
+            app.update(cx, |this, cx| {
+                this.toggle_pin_table(&database, &table, cx);
+            });
+        }
+    }))
+    .item(xsmall_popup_item(t(Msg::OpenTableInNewWindow)).on_click({
+        let app = app.clone();
+        let table = table.clone();
+        move |_, _, cx| {
+            app.update(cx, |this, cx| {
+                this.open_table_in_new_window(table.clone(), cx);
+            });
+        }
+    }))
+    .separator()
+    .submenu(t(Msg::ExportMenu), window, cx, {
+        let app = app.clone();
+        let table = table.clone();
+        move |menu, _, _| {
+            let item = |label: SharedString, format: ExportFormat| {
+                let app = app.clone();
+                let table = table.clone();
+                xsmall_popup_item(label)
+                    .disabled(!is_relation)
+                    .on_click(move |_, window, cx| {
+                        app.update(cx, |this, cx| {
+                            this.open_export_modal_for_table(table.clone(), format, window, cx);
+                        });
+                    })
+            };
+            menu.item(item(t(Msg::ExportAsSqlDump), ExportFormat::Sql))
+                .item(item(t(Msg::ExportAsCsvFile), ExportFormat::Csv))
+                .item(item(t(Msg::ExportAsXmlFile), ExportFormat::Xml))
+        }
+    })
+    .separator()
+    .item(
+        xsmall_popup_item(t(Msg::ShowCreateTableSyntax))
+            .disabled(!is_relation)
+            .on_click(act(
+                app.clone(),
+                table.clone(),
+                |this, table, window, cx| {
+                    this.show_or_copy_create_table_syntax(table, false, window, cx);
+                },
+            )),
+    )
+    .item(
+        xsmall_popup_item(t(Msg::CopyCreateTableSyntax))
+            .disabled(!is_relation)
+            .on_click(act(app, table, |this, table, window, cx| {
+                this.show_or_copy_create_table_syntax(table, true, window, cx);
+            })),
+    )
 }
