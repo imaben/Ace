@@ -366,7 +366,7 @@ pub async fn connect_session(
 
     if !current_db.is_empty()
         && info.engine != EngineKind::Sqlite
-        && info.engine != EngineKind::Postgres
+        && !info.engine.is_postgres_family()
     {
         let _ = conn.use_database(&current_db).await;
     } else {
@@ -455,10 +455,10 @@ pub async fn fetch_database_columns(
                 }
             }
         }
-        EngineKind::Postgres => {
+        EngineKind::Postgres | EngineKind::Kingbase => {
             let escaped = namespace.replace('\'', "''");
             let sql = format!(
-                "SELECT table_name, column_name, data_type, is_nullable \
+                "SELECT table_name::text, column_name::text, data_type::text, is_nullable::text \
                  FROM information_schema.columns \
                  WHERE table_schema = '{escaped}' \
                  ORDER BY table_name, ordinal_position"
@@ -1036,8 +1036,7 @@ pub fn expand_home_in(path: &str, home: Option<PathBuf>) -> String {
     let rest = if path == "~" {
         Some("")
     } else {
-        path.strip_prefix("~/")
-            .or_else(|| path.strip_prefix("~\\"))
+        path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\"))
     };
     match (rest, home) {
         (Some(""), Some(home)) => home.to_string_lossy().into_owned(),

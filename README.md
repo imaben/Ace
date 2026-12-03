@@ -3,7 +3,7 @@
 [简体中文](README.zh-CN.md)
 
 Ace is a cross-platform desktop database client for **MySQL**, **MariaDB**,
-**PostgreSQL**, and **SQLite**. It is an independent Rust remake of
+**PostgreSQL**, **KingbaseES** (PostgreSQL-compatible mode), and **SQLite**. It is an independent Rust remake of
 [Sequel Ace](https://github.com/Sequel-Ace/Sequel-Ace), with a native GUI
 built on [GPUI Kit](https://crates.io/crates/gpui-kit) 0.10.0.
 
@@ -143,7 +143,7 @@ Treat `credentials.json` as sensitive. It is a local JSON password store.
 | `ace-core` | Domain models, connection info, settings |
 | `ace-driver` | Driver / connection / dialect traits |
 | `ace-mysql` | MySQL and MariaDB driver |
-| `ace-postgres` | PostgreSQL driver |
+| `ace-postgres` | PostgreSQL and KingbaseES (PG-compatible mode) driver |
 | `ace-sqlite` | SQLite driver |
 | `ace-sql` | Split, classify, complete, and format SQL |
 | `ace-net` | SSH tunnel, AWS IAM, Vault helpers |

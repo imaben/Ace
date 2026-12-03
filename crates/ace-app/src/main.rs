@@ -27,7 +27,11 @@ fn attach_parent_console_if_cli() {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "ace", version, about = "Ace — cross-platform Sequel Ace remake (GPUI)")]
+#[command(
+    name = "ace",
+    version,
+    about = "Ace — cross-platform Sequel Ace remake (GPUI)"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
@@ -86,7 +90,7 @@ fn main() {
         Commands::Info => {
             println!("Ace {}", env!("CARGO_PKG_VERSION"));
             println!("UI: GPUI Kit 0.10.0 (latest)");
-            println!("Drivers: mysql, mariadb, postgres, sqlite");
+            println!("Drivers: mysql, mariadb, postgres, kingbase, sqlite");
             println!("Default: `ace` or `ace gui` opens the desktop app.");
         }
         Commands::Connect { url } => {
@@ -113,7 +117,8 @@ fn main() {
             read_only,
         } => {
             let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(runtime::run_mcp(&host, port, read_only)).unwrap();
+            rt.block_on(runtime::run_mcp(&host, port, read_only))
+                .unwrap();
         }
         Commands::UpdateCheck => {
             let rt = tokio::runtime::Runtime::new().unwrap();

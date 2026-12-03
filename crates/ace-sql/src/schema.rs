@@ -90,7 +90,7 @@ impl DdlCatalog {
     pub fn fallback(engine: EngineKind) -> Self {
         match engine {
             EngineKind::Mysql | EngineKind::MariaDb => mysql_fallback_catalog(engine),
-            EngineKind::Postgres => postgres_fallback_catalog(),
+            EngineKind::Postgres | EngineKind::Kingbase => postgres_fallback_catalog(),
             EngineKind::Sqlite => sqlite_fallback_catalog(),
         }
     }
@@ -127,7 +127,7 @@ pub fn catalog_queries(engine: EngineKind) -> Vec<(CatalogQueryKind, String)> {
                     .to_string(),
             ),
         ],
-        EngineKind::Postgres => vec![(
+        EngineKind::Postgres | EngineKind::Kingbase => vec![(
             CatalogQueryKind::Collations,
             "SELECT collname AS collation, \
              CASE WHEN collencoding = -1 THEN '' ELSE pg_encoding_to_char(collencoding) END AS charset, \
@@ -265,7 +265,7 @@ pub fn table_option_schema(engine: EngineKind) -> Vec<OptionField<TableOptionId>
             id: TableOptionId::Comment,
             widget: OptionWidgetKind::Text,
         });
-    } else if engine == EngineKind::Postgres {
+    } else if engine.is_postgres_family() {
         fields.push(OptionField {
             id: TableOptionId::Comment,
             widget: OptionWidgetKind::Text,
@@ -314,7 +314,7 @@ pub fn column_option_schema(engine: EngineKind) -> Vec<OptionField<ColumnOptionI
             id: ColumnOptionId::Collation,
             widget: OptionWidgetKind::Dropdown,
         });
-    } else if engine == EngineKind::Postgres || engine == EngineKind::Sqlite {
+    } else if engine.is_postgres_family() || engine == EngineKind::Sqlite {
         fields.push(OptionField {
             id: ColumnOptionId::Collation,
             widget: OptionWidgetKind::Dropdown,
@@ -402,7 +402,7 @@ pub fn column_option_visible(engine: EngineKind, id: ColumnOptionId, data_type: 
 pub fn data_types(engine: EngineKind) -> &'static [&'static str] {
     match engine {
         EngineKind::Mysql | EngineKind::MariaDb => MYSQL_TYPES,
-        EngineKind::Postgres => POSTGRES_TYPES,
+        EngineKind::Postgres | EngineKind::Kingbase => POSTGRES_TYPES,
         EngineKind::Sqlite => SQLITE_TYPES,
     }
 }
@@ -436,7 +436,7 @@ pub fn type_accepts_length(engine: EngineKind, data_type: &str) -> bool {
                 | "timestamp"
                 | "year"
         ),
-        EngineKind::Postgres => matches!(
+        EngineKind::Postgres | EngineKind::Kingbase => matches!(
             typ.as_str(),
             "char"
                 | "character"
@@ -486,7 +486,7 @@ pub fn type_is_numeric(engine: EngineKind, data_type: &str) -> bool {
                 | "bit"
                 | "serial"
         ),
-        EngineKind::Postgres => matches!(
+        EngineKind::Postgres | EngineKind::Kingbase => matches!(
             typ.as_str(),
             "smallint"
                 | "integer"
@@ -520,7 +520,7 @@ pub fn type_is_string(engine: EngineKind, data_type: &str) -> bool {
             typ.as_str(),
             "char" | "varchar" | "tinytext" | "text" | "mediumtext" | "longtext" | "enum" | "set"
         ),
-        EngineKind::Postgres => matches!(
+        EngineKind::Postgres | EngineKind::Kingbase => matches!(
             typ.as_str(),
             "char"
                 | "character"
@@ -541,7 +541,7 @@ pub fn type_is_string(engine: EngineKind, data_type: &str) -> bool {
 pub fn type_accepts_collation(engine: EngineKind, data_type: &str) -> bool {
     match engine {
         EngineKind::Mysql | EngineKind::MariaDb => type_is_string(engine, data_type),
-        EngineKind::Postgres => type_is_string(engine, data_type),
+        EngineKind::Postgres | EngineKind::Kingbase => type_is_string(engine, data_type),
         EngineKind::Sqlite => true,
     }
 }
@@ -555,7 +555,7 @@ pub fn type_accepts_auto_increment(engine: EngineKind, data_type: &str) -> bool 
                 "tinyint" | "smallint" | "mediumint" | "int" | "integer" | "bigint"
             ) && typ != "serial"
         }
-        EngineKind::Postgres => matches!(
+        EngineKind::Postgres | EngineKind::Kingbase => matches!(
             typ.as_str(),
             "smallint" | "integer" | "int" | "int2" | "int4" | "int8" | "bigint"
         ),

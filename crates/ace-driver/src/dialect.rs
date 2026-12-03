@@ -87,10 +87,7 @@ impl Dialect for MysqlDialect {
     }
 
     fn quote_string(&self, value: &str) -> String {
-        format!(
-            "'{}'",
-            value.replace('\\', "\\\\").replace('\'', "''")
-        )
+        format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
     }
 
     fn show_databases_sql(&self) -> String {
@@ -98,10 +95,7 @@ impl Dialect for MysqlDialect {
     }
 
     fn show_tables_sql(&self, database: &str) -> String {
-        format!(
-            "SHOW FULL TABLES FROM {}",
-            self.quote_ident(database)
-        )
+        format!("SHOW FULL TABLES FROM {}", self.quote_ident(database))
     }
 
     fn describe_table_sql(&self, database: &str, table: &str) -> String {
@@ -119,12 +113,34 @@ impl Dialect for MysqlDialect {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct PostgresDialect;
+#[derive(Debug, Clone, Copy)]
+pub struct PostgresDialect {
+    engine: EngineKind,
+}
+
+impl Default for PostgresDialect {
+    fn default() -> Self {
+        Self {
+            engine: EngineKind::Postgres,
+        }
+    }
+}
+
+impl PostgresDialect {
+    pub fn new(engine: EngineKind) -> Self {
+        Self {
+            engine: if engine.is_postgres_family() {
+                engine
+            } else {
+                EngineKind::Postgres
+            },
+        }
+    }
+}
 
 impl Dialect for PostgresDialect {
     fn engine(&self) -> EngineKind {
-        EngineKind::Postgres
+        self.engine
     }
 
     fn capabilities(&self) -> Capabilities {
@@ -145,7 +161,7 @@ impl Dialect for PostgresDialect {
 
     fn show_tables_sql(&self, schema: &str) -> String {
         format!(
-            "SELECT table_name, table_type FROM information_schema.tables \
+            "SELECT table_name::text, table_type::text FROM information_schema.tables \
              WHERE table_schema = {} ORDER BY 1",
             self.quote_string(schema)
         )
@@ -153,7 +169,7 @@ impl Dialect for PostgresDialect {
 
     fn describe_table_sql(&self, schema: &str, table: &str) -> String {
         format!(
-            "SELECT column_name, data_type, is_nullable, column_default \
+            "SELECT column_name::text, data_type::text, is_nullable::text, column_default::text \
              FROM information_schema.columns \
              WHERE table_schema = {} AND table_name = {} ORDER BY ordinal_position",
             self.quote_string(schema),

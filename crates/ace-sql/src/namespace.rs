@@ -12,7 +12,7 @@ use ace_core::EngineKind;
 /// has not selected one explicitly.
 pub fn default_schema(engine: EngineKind) -> &'static str {
     match engine {
-        EngineKind::Postgres => "public",
+        EngineKind::Postgres | EngineKind::Kingbase => "public",
         EngineKind::Sqlite => "main",
         EngineKind::Mysql | EngineKind::MariaDb => "",
     }
@@ -29,7 +29,7 @@ pub fn object_schema<'a>(
     current_schema: Option<&'a str>,
 ) -> &'a str {
     match engine {
-        EngineKind::Postgres => current_schema
+        EngineKind::Postgres | EngineKind::Kingbase => current_schema
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("public"),
@@ -77,14 +77,14 @@ pub fn initial_catalog(
         .unwrap_or_else(|| {
             databases
                 .iter()
-                .find(|d| engine == EngineKind::Postgres || !is_mysql_system_database(d))
+                .find(|d| engine.is_postgres_family() || !is_mysql_system_database(d))
                 .or_else(|| databases.first())
                 .cloned()
                 .unwrap_or_default()
         });
 
     let schema = match engine {
-        EngineKind::Postgres => default_schema(engine).to_string(),
+        EngineKind::Postgres | EngineKind::Kingbase => default_schema(engine).to_string(),
         _ => database.clone(),
     };
 
@@ -100,7 +100,7 @@ fn first_nonempty(value: Option<&str>) -> Option<String> {
 
 /// True when changing database requires opening a new connection.
 pub fn database_switch_reconnects(engine: EngineKind) -> bool {
-    engine == EngineKind::Postgres
+    engine.is_postgres_family()
 }
 
 #[cfg(test)]
@@ -110,6 +110,7 @@ mod tests {
     #[test]
     fn default_schema_is_public_for_postgres() {
         assert_eq!(default_schema(EngineKind::Postgres), "public");
+        assert_eq!(default_schema(EngineKind::Kingbase), "public");
         assert_eq!(default_schema(EngineKind::Sqlite), "main");
         assert_eq!(default_schema(EngineKind::Mysql), "");
         assert_eq!(default_schema(EngineKind::MariaDb), "");
@@ -193,6 +194,7 @@ mod tests {
             }
         );
         assert!(database_switch_reconnects(EngineKind::Postgres));
+        assert!(database_switch_reconnects(EngineKind::Kingbase));
         assert!(!database_switch_reconnects(EngineKind::Mysql));
         assert!(!database_switch_reconnects(EngineKind::Sqlite));
     }

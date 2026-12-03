@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-Ace 是面向 **MySQL**、**MariaDB**、**PostgreSQL** 和 **SQLite** 的跨平台
+Ace 是面向 **MySQL**、**MariaDB**、**PostgreSQL**、**人大金仓 KingbaseES**（PostgreSQL 兼容模式）和 **SQLite** 的跨平台
 桌面数据库客户端。它是用 Rust 重写的
 [Sequel Ace](https://github.com/Sequel-Ace/Sequel-Ace) 独立实现，图形界面基于
 [GPUI Kit](https://crates.io/crates/gpui-kit) 0.10.0。
@@ -118,7 +118,7 @@ Ace 使用 `directories` crate 的 `ProjectDirs::from("com", "Ace", "Ace")` 保�
 | `ace-core` | 领域模型、连接信息、设置 |
 | `ace-driver` | 驱动 / 连接 / 方言接口 |
 | `ace-mysql` | MySQL 与 MariaDB 驱动 |
-| `ace-postgres` | PostgreSQL 驱动 |
+| `ace-postgres` | PostgreSQL 与人大金仓 KingbaseES（PG 兼容模式）驱动 |
 | `ace-sqlite` | SQLite 驱动 |
 | `ace-sql` | SQL 拆分、分类、补全与格式化 |
 | `ace-net` | SSH 隧道、AWS IAM、Vault 辅助 |

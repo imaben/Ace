@@ -1,4 +1,4 @@
-use ace_core::{AceError, AceResult, ConnectionInfo, Value};
+use ace_core::{AceError, AceResult, ConnectionInfo, EngineKind, Value};
 use ace_driver::dialect::{Dialect, PostgresDialect};
 use ace_driver::meta::*;
 use ace_driver::query::{CancelToken, QueryOptions};
@@ -10,10 +10,28 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::Mutex;
-use tokio_postgres::{Client, NoTls, Row};
+use tokio_postgres::{Client, Config, NoTls, Row};
 use uuid::Uuid;
 
 use crate::queries::{LIST_OBJECTS_SQL, TABLE_COLUMNS_SQL, TABLE_KEY_CONSTRAINTS_SQL};
+
+fn map_pg_error(context: &str, e: tokio_postgres::Error) -> AceError {
+    if let Some(db) = e.as_db_error() {
+        let mut msg = format!("{context}: {}", db.message());
+        if let Some(detail) = db.detail() {
+            msg.push_str(" (");
+            msg.push_str(detail);
+            msg.push(')');
+        }
+        if let Some(hint) = db.hint() {
+            msg.push_str(" hint: ");
+            msg.push_str(hint);
+        }
+        AceError::Query(msg)
+    } else {
+        AceError::Query(format!("{context}: {e}"))
+    }
+}
 
 pub struct PostgresConnection {
     id: Uuid,
@@ -24,16 +42,32 @@ pub struct PostgresConnection {
 
 impl PostgresConnection {
     pub async fn connect(info: &ConnectionInfo) -> AceResult<Self> {
-        let db = info.database.as_deref().unwrap_or("postgres");
-        let conn_str = format!(
-            "host={} port={} user={} password={} dbname={}",
-            info.host,
-            info.port,
-            info.user,
-            info.password.as_deref().unwrap_or(""),
-            db
-        );
-        let (client, connection) = tokio_postgres::connect(&conn_str, NoTls)
+        let db = info
+            .database
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| info.engine.default_database().unwrap_or("postgres"));
+
+        let mut config = Config::new();
+        if !info.host.trim().is_empty() {
+            config.host(info.host.trim());
+        }
+        config.port(info.port);
+        if !info.user.is_empty() {
+            config.user(&info.user);
+        }
+        if let Some(password) = info.password.as_deref() {
+            config.password(password);
+        }
+        config.dbname(db);
+
+        if let Some(options) = search_path_options(info) {
+            config.options(&options);
+        }
+
+        let (client, connection) = config
+            .connect(NoTls)
             .await
             .map_err(|e| AceError::Connection(e.to_string()))?;
         tokio::spawn(async move {
@@ -45,9 +79,42 @@ impl PostgresConnection {
             id: Uuid::new_v4(),
             info: info.clone(),
             client: Mutex::new(client),
-            dialect: Arc::new(PostgresDialect),
+            dialect: Arc::new(PostgresDialect::new(info.engine)),
         })
     }
+}
+
+/// Kingbase JDBC `currentSchema` maps to PostgreSQL `search_path`.
+/// Default Kingbase path includes `sys_catalog` alongside `public`.
+fn search_path_options(info: &ConnectionInfo) -> Option<String> {
+    let raw = info
+        .search_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            if info.engine == EngineKind::Kingbase {
+                Some("public,sys_catalog".into())
+            } else {
+                None
+            }
+        })?;
+    if !is_safe_search_path(&raw) {
+        return None;
+    }
+    Some(format!("-c search_path={raw}"))
+}
+
+fn is_safe_search_path(value: &str) -> bool {
+    !value.is_empty()
+        && value.split(',').all(|part| {
+            let ident = part.trim();
+            !ident.is_empty()
+                && ident
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+        })
 }
 
 fn row_values(row: &Row) -> Vec<Value> {
@@ -125,7 +192,7 @@ impl Connection for PostgresConnection {
             current_user: row.get(1),
             current_database: row.get(2),
             charset: "UTF8".into(),
-            engine_name: "PostgreSQL".into(),
+            engine_name: self.info.engine.display_name().into(),
         })
     }
 
@@ -133,7 +200,7 @@ impl Connection for PostgresConnection {
         let client = self.client.lock().await;
         let rows = client
             .query(
-                "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY 1",
+                "SELECT datname::text FROM pg_database WHERE datistemplate = false ORDER BY 1",
                 &[],
             )
             .await
@@ -189,7 +256,7 @@ impl Connection for PostgresConnection {
         let rows = client
             .query(TABLE_COLUMNS_SQL, &[&schema, &table])
             .await
-            .map_err(|e| AceError::Query(e.to_string()))?;
+            .map_err(|e| map_pg_error("table columns", e))?;
         let mut columns: Vec<ColumnMeta> = rows
             .iter()
             .map(|r| {
@@ -281,7 +348,7 @@ impl Connection for PostgresConnection {
         let key_rows = client
             .query(TABLE_KEY_CONSTRAINTS_SQL, &[&schema, &table])
             .await
-            .map_err(|e| AceError::Query(e.to_string()))?;
+            .map_err(|e| map_pg_error("key constraints", e))?;
 
         let mut indexes: Vec<IndexMeta> = Vec::new();
         for row in &key_rows {
@@ -469,7 +536,7 @@ impl Connection for PostgresConnection {
     async fn list_users(&self) -> AceResult<Vec<UserPrivilege>> {
         let client = self.client.lock().await;
         let rows = client
-            .query("SELECT usename FROM pg_user ORDER BY 1", &[])
+            .query("SELECT usename::text FROM pg_user ORDER BY 1", &[])
             .await
             .map_err(|e| AceError::Query(e.to_string()))?;
         Ok(rows

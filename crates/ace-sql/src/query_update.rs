@@ -155,7 +155,6 @@ pub fn value_from_edited_text(original: &Value, new_text: &str, set_null: bool) 
     }
 }
 
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryDeletePlan {
     pub sql: String,
@@ -229,18 +228,18 @@ pub fn build_query_result_delete(
                 row_index + 1
             ))
         })?;
-        let keys = resolve_key_columns(req.result, row, req.table_meta, &table_ref).map_err(
-            |err| match err {
-                QueryUpdateError::NeedTableMeta { .. } => err,
-                other => match other.into_delete() {
-                    QueryUpdateError::Unsupported(msg) => QueryUpdateError::Unsupported(format!(
-                        "Row {}: {msg}",
-                        row_index + 1
-                    )),
-                    other => other,
-                },
-            },
-        )?;
+        let keys =
+            resolve_key_columns(req.result, row, req.table_meta, &table_ref).map_err(|err| {
+                match err {
+                    QueryUpdateError::NeedTableMeta { .. } => err,
+                    other => match other.into_delete() {
+                        QueryUpdateError::Unsupported(msg) => {
+                            QueryUpdateError::Unsupported(format!("Row {}: {msg}", row_index + 1))
+                        }
+                        other => other,
+                    },
+                }
+            })?;
         if keys.is_empty() {
             return Err(QueryUpdateError::Unsupported(format!(
                 "Cannot delete: row {} cannot be identified uniquely",
@@ -546,7 +545,7 @@ mod tests {
     }
 
     fn postgres() -> Arc<dyn Dialect> {
-        Arc::new(PostgresDialect)
+        Arc::new(PostgresDialect::default())
     }
 
     fn col(name: &str, table: Option<&str>, org: Option<&str>, pk: bool) -> ResultColumn {
@@ -947,10 +946,7 @@ mod tests {
             false,
         ))
         .unwrap();
-        assert_eq!(
-            plan.sql,
-            "DELETE FROM `app`.`users` WHERE `id` = 1;"
-        );
+        assert_eq!(plan.sql, "DELETE FROM `app`.`users` WHERE `id` = 1;");
         assert_eq!(plan.table, "users");
         assert_eq!(plan.row_indexes, vec![0]);
     }
@@ -1070,7 +1066,10 @@ mod tests {
         .unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("id") || msg.contains("key column"), "{msg}");
-        assert!(msg.contains("Cannot delete") || msg.starts_with("Row "), "{msg}");
+        assert!(
+            msg.contains("Cannot delete") || msg.starts_with("Row "),
+            "{msg}"
+        );
     }
 
     #[test]
@@ -1150,10 +1149,6 @@ mod tests {
             false,
         ))
         .unwrap_err();
-        assert!(
-            err.to_string().contains("primary or unique key"),
-            "{}",
-            err
-        );
+        assert!(err.to_string().contains("primary or unique key"), "{}", err);
     }
 }

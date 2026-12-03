@@ -7,13 +7,16 @@
 pub const DEFAULT_SCHEMA: &str = "public";
 
 /// Lists tables and views in a single schema (`$1`).
-pub const LIST_OBJECTS_SQL: &str = "SELECT table_name, table_type FROM information_schema.tables                  WHERE table_schema = $1 ORDER BY 1";
+pub const LIST_OBJECTS_SQL: &str = "SELECT table_name::text, table_type::text FROM information_schema.tables                  WHERE table_schema = $1 ORDER BY 1";
 
 /// Describes columns of a table in schema `$1` named `$2`.
-pub const TABLE_COLUMNS_SQL: &str = "SELECT column_name, data_type, is_nullable, column_default, ordinal_position,                  character_maximum_length, numeric_precision, numeric_scale, collation_name,                  is_identity, identity_generation, datetime_precision, udt_name                  FROM information_schema.columns                  WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position";
+///
+/// Identity flags come from `pg_attribute.attidentity` because KingbaseES
+/// `information_schema.columns` does not expose `is_identity`.
+pub const TABLE_COLUMNS_SQL: &str = "SELECT c.column_name::text, c.data_type::text, c.is_nullable::text, c.column_default::text, c.ordinal_position::int,                  c.character_maximum_length::int, c.numeric_precision::int, c.numeric_scale::int, c.collation_name::text,                  CASE a.attidentity WHEN 'a' THEN 'YES' WHEN 'd' THEN 'YES' ELSE 'NO' END,                  CASE a.attidentity WHEN 'a' THEN 'ALWAYS' WHEN 'd' THEN 'BY DEFAULT' ELSE NULL END,                  c.datetime_precision::int, COALESCE(t.typname, c.data_type)::text                  FROM information_schema.columns c                  LEFT JOIN pg_catalog.pg_namespace n ON n.nspname = c.table_schema                  LEFT JOIN pg_catalog.pg_class r ON r.relnamespace = n.oid AND r.relname = c.table_name AND r.relkind IN ('r','p','v','m')                  LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = r.oid AND a.attname = c.column_name AND NOT a.attisdropped AND a.attnum > 0                  LEFT JOIN pg_catalog.pg_type t ON t.oid = a.atttypid                  WHERE c.table_schema = $1 AND c.table_name = $2 ORDER BY c.ordinal_position";
 
 /// Lists primary-key and unique constraints for a table in schema `$1` named `$2`.
-pub const TABLE_KEY_CONSTRAINTS_SQL: &str = "SELECT tc.constraint_name, tc.constraint_type, kcu.column_name, kcu.ordinal_position                  FROM information_schema.table_constraints tc                  JOIN information_schema.key_column_usage kcu                    ON tc.constraint_schema = kcu.constraint_schema                   AND tc.constraint_name = kcu.constraint_name                   AND tc.table_schema = kcu.table_schema                   AND tc.table_name = kcu.table_name                  WHERE tc.table_schema = $1 AND tc.table_name = $2                    AND tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE')                  ORDER BY tc.constraint_type, tc.constraint_name, kcu.ordinal_position";
+pub const TABLE_KEY_CONSTRAINTS_SQL: &str = "SELECT tc.constraint_name::text, tc.constraint_type::text, kcu.column_name::text, kcu.ordinal_position::int                  FROM information_schema.table_constraints tc                  JOIN information_schema.key_column_usage kcu                    ON tc.constraint_schema = kcu.constraint_schema                   AND tc.constraint_name = kcu.constraint_name                   AND tc.table_schema = kcu.table_schema                   AND tc.table_name = kcu.table_name                  WHERE tc.table_schema = $1 AND tc.table_name = $2                    AND tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE')                  ORDER BY tc.constraint_type, tc.constraint_name, kcu.ordinal_position";
 
 #[cfg(test)]
 mod tests {

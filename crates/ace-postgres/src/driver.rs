@@ -20,7 +20,7 @@ impl Driver for PostgresDriver {
     }
 
     fn engines(&self) -> &[EngineKind] {
-        &[EngineKind::Postgres]
+        &[EngineKind::Postgres, EngineKind::Kingbase]
     }
 
     async fn connect(&self, info: &ConnectionInfo) -> AceResult<Arc<dyn Connection>> {

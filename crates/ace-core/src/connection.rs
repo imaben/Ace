@@ -9,6 +9,9 @@ pub enum EngineKind {
     Mysql,
     MariaDb,
     Postgres,
+    /// KingbaseES in PostgreSQL-compatible mode (wire protocol + pg_catalog).
+    /// Oracle-compatible mode is not supported.
+    Kingbase,
     Sqlite,
 }
 
@@ -18,7 +21,43 @@ impl EngineKind {
             Self::Mysql => "MySQL",
             Self::MariaDb => "MariaDB",
             Self::Postgres => "PostgreSQL",
+            Self::Kingbase => "KingbaseES",
             Self::Sqlite => "SQLite",
+        }
+    }
+
+    /// Scheme used in Ace / libpq-style connection URLs.
+    pub fn url_scheme(self) -> &'static str {
+        match self {
+            Self::Mysql => "mysql",
+            Self::MariaDb => "mariadb",
+            Self::Postgres => "postgres",
+            Self::Kingbase => "kingbase",
+            Self::Sqlite => "sqlite",
+        }
+    }
+
+    /// KingbaseES PG-compatible mode uses the same wire protocol, catalogs,
+    /// and identifier quoting as PostgreSQL.
+    pub fn is_postgres_family(self) -> bool {
+        matches!(self, Self::Postgres | Self::Kingbase)
+    }
+
+    pub fn default_user(self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres",
+            Self::Kingbase => "system",
+            Self::Sqlite => "",
+            Self::Mysql | Self::MariaDb => "root",
+        }
+    }
+
+    /// Default database name used when the user leaves the field empty.
+    pub fn default_database(self) -> Option<&'static str> {
+        match self {
+            Self::Postgres => Some("postgres"),
+            Self::Kingbase => Some("test"),
+            _ => None,
         }
     }
 }
@@ -179,6 +218,9 @@ pub struct ConnectionInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
     pub database: Option<String>,
+    /// PostgreSQL / Kingbase `search_path` (JDBC `currentSchema`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_path: Option<String>,
     pub socket_path: Option<String>,
     pub ssl: SslOptions,
     pub ssh: Option<SshOptions>,
@@ -208,6 +250,7 @@ impl Default for ConnectionInfo {
             user: String::new(),
             password: None,
             database: None,
+            search_path: None,
             socket_path: None,
             ssl: SslOptions::default(),
             ssh: None,
@@ -242,6 +285,7 @@ impl ConnectionInfo {
         match engine {
             EngineKind::Mysql | EngineKind::MariaDb => 3306,
             EngineKind::Postgres => 5432,
+            EngineKind::Kingbase => 54321,
             EngineKind::Sqlite => 0,
         }
     }
@@ -277,7 +321,7 @@ impl ConnectionInfo {
                 let db = self.database.as_deref().unwrap_or("");
                 format!(
                     "{}://{}@{}:{}/{}",
-                    self.engine.display_name().to_lowercase(),
+                    self.engine.url_scheme(),
                     self.user,
                     self.display_host(),
                     self.port,
@@ -385,20 +429,23 @@ pub fn parse_connection_string(s: &str) -> Result<ConnectionInfo, String> {
         return Err("empty connection string".into());
     }
 
+    let s = s.strip_prefix("jdbc:").unwrap_or(s);
     let (scheme, rest) = s.split_once("://").unwrap_or(("mysql", s));
     let engine = match scheme.to_lowercase().as_str() {
         "mysql" => EngineKind::Mysql,
         "mariadb" => EngineKind::MariaDb,
         "postgres" | "postgresql" => EngineKind::Postgres,
+        "kingbase" | "kingbase8" => EngineKind::Kingbase,
         "sqlite" => EngineKind::Sqlite,
         other => return Err(format!("unknown scheme: {other}")),
     };
 
     if engine == EngineKind::Sqlite {
+        let path = rest.split_once('?').map(|(path, _)| path).unwrap_or(rest);
         let mut info = ConnectionInfo {
             engine,
             name: "SQLite".into(),
-            database: Some(rest.to_string()),
+            database: Some(path.to_string()),
             host: String::new(),
             port: 0,
             user: String::new(),
@@ -408,8 +455,14 @@ pub fn parse_connection_string(s: &str) -> Result<ConnectionInfo, String> {
         return Ok(info);
     }
 
+    let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let search_path = parse_search_path_query(query);
+
     let (auth_host, database) = match rest.split_once('/') {
-        Some((left, db)) => (left, Some(db.trim_start_matches('/').to_string())),
+        Some((left, db)) => {
+            let db = db.trim_start_matches('/').to_string();
+            (left, if db.is_empty() { None } else { Some(db) })
+        }
         None => (rest, None),
     };
 
@@ -420,7 +473,7 @@ pub fn parse_connection_string(s: &str) -> Result<ConnectionInfo, String> {
             (cred.to_string(), None, hp)
         }
     } else {
-        ("root".into(), None, auth_host)
+        (engine.default_user().to_string(), None, auth_host)
     };
 
     let (host, port) = if let Some((h, p)) = hostport.rsplit_once(':') {
@@ -445,8 +498,35 @@ pub fn parse_connection_string(s: &str) -> Result<ConnectionInfo, String> {
         user,
         password,
         database,
+        search_path,
         ..Default::default()
     })
+}
+
+fn parse_search_path_query(query: &str) -> Option<String> {
+    if query.is_empty() {
+        return None;
+    }
+    for part in query.split('&') {
+        let (key, value) = match part.split_once('=') {
+            Some((k, v)) => (k, v),
+            None => continue,
+        };
+        match key.to_ascii_lowercase().as_str() {
+            "currentschema" | "current_schema" | "search_path" | "searchpath" => {
+                let value = value
+                    .replace("%2C", ",")
+                    .replace("%2c", ",")
+                    .replace('+', " ");
+                let value = value.trim();
+                if !value.is_empty() {
+                    return Some(value.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Validate connection details before attempting connect (Sequel Ace style).
@@ -608,6 +688,40 @@ mod tests {
         assert!(parse_connection_string("").is_err());
         assert!(parse_connection_string("   ").is_err());
         assert!(parse_connection_string("oracle://user@host/db").is_err());
+    }
+
+    #[test]
+    fn parse_kingbase_jdbc_url_and_search_path() {
+        let c = parse_connection_string(
+            "jdbc:kingbase8://kingbase.example:54321/app-db?currentSchema=public,sys_catalog",
+        )
+        .unwrap();
+        assert_eq!(c.engine, EngineKind::Kingbase);
+        assert_eq!(c.host, "kingbase.example");
+        assert_eq!(c.port, 54321);
+        assert_eq!(c.database.as_deref(), Some("app-db"));
+        assert_eq!(c.search_path.as_deref(), Some("public,sys_catalog"));
+        // Engine default username when the URL has no user, not a live account.
+        assert_eq!(c.user, EngineKind::Kingbase.default_user());
+        assert_eq!(
+            ConnectionInfo::default_port_for_engine(EngineKind::Kingbase),
+            54321
+        );
+        assert!(EngineKind::Kingbase.is_postgres_family());
+        assert!(!EngineKind::Mysql.is_postgres_family());
+        assert_eq!(
+            c.connection_string(),
+            format!(
+                "kingbase://{}@kingbase.example:54321/app-db",
+                EngineKind::Kingbase.default_user()
+            )
+        );
+
+        let c2 = parse_connection_string("kingbase://kbuser@127.0.0.1/test").unwrap();
+        assert_eq!(c2.engine, EngineKind::Kingbase);
+        assert_eq!(c2.user, "kbuser");
+        assert_eq!(c2.port, 54321);
+        assert_eq!(c2.search_path, None);
     }
 
     #[test]

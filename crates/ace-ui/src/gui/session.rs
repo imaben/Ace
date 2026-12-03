@@ -57,12 +57,15 @@ impl AceApp {
             if read_input_val(&host_input, cx).trim().is_empty() {
                 set_input_val(&host_input, "127.0.0.1", window, cx);
             }
-            if engine == EngineKind::Postgres && read_input_val(&user_input, cx) == "root" {
-                set_input_val(&user_input, "postgres", window, cx);
-            } else if matches!(engine, EngineKind::Mysql | EngineKind::MariaDb)
-                && read_input_val(&user_input, cx) == "postgres"
-            {
-                set_input_val(&user_input, "root", window, cx);
+            let current_user = read_input_val(&user_input, cx);
+            let is_default_user = ["", "root", "postgres", "system"]
+                .iter()
+                .any(|u| current_user == *u);
+            if is_default_user {
+                let next_user = engine.default_user();
+                if !next_user.is_empty() && current_user != next_user {
+                    set_input_val(&user_input, next_user.to_string(), window, cx);
+                }
             }
         }
         cx.notify();
@@ -515,9 +518,7 @@ impl AceApp {
             Rc::new(move |action, window: &mut Window, cx: &mut App| {
                 let _ = weak_self.update(cx, |this, cx| match action {
                     QueryGridAction::SelectAll => this.select_all_content_rows(window, cx),
-                    QueryGridAction::DeleteSelected => {
-                        this.request_delete_content_rows(window, cx)
-                    }
+                    QueryGridAction::DeleteSelected => this.request_delete_content_rows(window, cx),
                 });
             })
         };
@@ -543,9 +544,7 @@ impl AceApp {
             window,
             move |this, _, ev: &TableEvent, window, cx| match ev {
                 TableEvent::SelectRow(r) => this.on_content_row_click(*r, window, cx),
-                TableEvent::RightClickedRow(Some(r)) => {
-                    this.on_content_right_click(*r, window, cx)
-                }
+                TableEvent::RightClickedRow(Some(r)) => this.on_content_right_click(*r, window, cx),
                 _ => {}
             },
         );

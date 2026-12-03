@@ -355,9 +355,10 @@ impl AceApp {
         let tint = favorite_tint(info.color_index);
         let badge = match info.engine {
             EngineKind::Mysql => None,
-            EngineKind::MariaDb => Some("MariaDB"),
-            EngineKind::Postgres => Some("PG"),
-            EngineKind::Sqlite => Some("SQLite"),
+            EngineKind::MariaDb => Some(t_str(Msg::EngineMariaDb)),
+            EngineKind::Postgres => Some(t_str(Msg::EnginePostgres)),
+            EngineKind::Kingbase => Some(t_str(Msg::EngineBadgeKingbase)),
+            EngineKind::Sqlite => Some(t_str(Msg::EngineSqlite)),
         };
 
         h_flex()
@@ -687,16 +688,18 @@ impl AceApp {
                                             .bg(p.surface_subtle)
                                             .children(
                                                 [
-                                                    (EngineKind::Mysql, "MySQL"),
-                                                    (EngineKind::MariaDb, "MariaDB"),
-                                                    (EngineKind::Postgres, "PG"),
-                                                    (EngineKind::Sqlite, "SQLite"),
+                                                    (EngineKind::Mysql, Msg::EngineMysql),
+                                                    (EngineKind::MariaDb, Msg::EngineMariaDb),
+                                                    (EngineKind::Postgres, Msg::EnginePostgres),
+                                                    (EngineKind::Kingbase, Msg::EngineKingbase),
+                                                    (EngineKind::Sqlite, Msg::EngineSqlite),
                                                 ]
                                                 .into_iter()
-                                                .map(|(ek, lbl)| {
+                                                .map(|(ek, msg)| {
+                                                    let lbl = t_str(msg);
                                                     let active = engine == ek;
                                                     div()
-                                                        .id(SharedString::from(format!("eng-{lbl}")))
+                                                        .id(SharedString::from(format!("eng-{ek:?}")))
                                                         .px(px(7.))
                                                         .py(px(2.))
                                                         .rounded(px(4.))

@@ -107,6 +107,7 @@ fn engine_token(engine: EngineKind) -> &'static str {
         EngineKind::Mysql => "mysql",
         EngineKind::MariaDb => "mariadb",
         EngineKind::Postgres => "postgres",
+        EngineKind::Kingbase => "kingbase",
         EngineKind::Sqlite => "sqlite",
     }
 }
@@ -211,10 +212,7 @@ mod tests {
 
     fn temp_store_path(label: &str) -> std::path::PathBuf {
         std::env::temp_dir()
-            .join(format!(
-                "ace-query-drafts-test-{label}-{}",
-                Uuid::new_v4()
-            ))
+            .join(format!("ace-query-drafts-test-{label}-{}", Uuid::new_v4()))
             .join("query_drafts.json")
     }
 
