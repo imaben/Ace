@@ -2,11 +2,14 @@
 
 use crate::gui::design::CONTROL_SIZE;
 use crate::gui::theme::Palette;
+use crate::i18n::{t, Msg};
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{Column, ColumnSort, TableDelegate, TableState};
 use gpui_kit::component::{h_flex, ActiveTheme as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 #[derive(Debug, Clone)]
@@ -49,6 +52,14 @@ impl GridCell {
 }
 
 pub type SortHandler = Rc<dyn Fn(String, ColumnSort, &mut Window, &mut App)>;
+pub type CellDoubleClickHandler = Rc<dyn Fn(usize, usize, &mut Window, &mut App)>;
+pub type QueryGridActionHandler = Rc<dyn Fn(QueryGridAction, &mut Window, &mut App)>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueryGridAction {
+    SelectAll,
+    DeleteSelected,
+}
 
 pub struct AceGridDelegate {
     columns: Vec<Column>,
@@ -56,9 +67,15 @@ pub struct AceGridDelegate {
     sortable: bool,
     empty_label: SharedString,
     on_sort: Option<SortHandler>,
+    on_cell_click: Option<CellDoubleClickHandler>,
+    on_cell_double_click: Option<CellDoubleClickHandler>,
+    on_grid_action: Option<QueryGridActionHandler>,
     loading: bool,
     editing_cell: Option<(usize, usize)>,
     edit_input: Option<Entity<InputState>>,
+    multi_select: bool,
+    selected_rows: BTreeSet<usize>,
+    selection_anchor: Option<usize>,
 }
 
 impl AceGridDelegate {
@@ -69,14 +86,40 @@ impl AceGridDelegate {
             sortable,
             empty_label: empty_label.into(),
             on_sort: None,
+            on_cell_click: None,
+            on_cell_double_click: None,
+            on_grid_action: None,
             loading: false,
             editing_cell: None,
             edit_input: None,
+            multi_select: false,
+            selected_rows: BTreeSet::new(),
+            selection_anchor: None,
         }
     }
 
     pub fn with_on_sort(mut self, handler: SortHandler) -> Self {
         self.on_sort = Some(handler);
+        self
+    }
+
+    pub fn with_row_multi_select(mut self) -> Self {
+        self.multi_select = true;
+        self
+    }
+
+    pub fn with_on_cell_click(mut self, handler: CellDoubleClickHandler) -> Self {
+        self.on_cell_click = Some(handler);
+        self
+    }
+
+    pub fn with_on_cell_double_click(mut self, handler: CellDoubleClickHandler) -> Self {
+        self.on_cell_double_click = Some(handler);
+        self
+    }
+
+    pub fn with_on_grid_action(mut self, handler: QueryGridActionHandler) -> Self {
+        self.on_grid_action = Some(handler);
         self
     }
 
@@ -118,6 +161,7 @@ impl AceGridDelegate {
             }
         }
 
+        self.clear_row_selection();
         self.columns = headers
             .into_iter()
             .enumerate()
@@ -173,7 +217,75 @@ impl AceGridDelegate {
     pub fn clear(&mut self) {
         self.columns.clear();
         self.rows.clear();
+        self.clear_row_selection();
         self.clear_editing();
+    }
+
+    pub fn selected_row_indexes(&self) -> Vec<usize> {
+        self.selected_rows.iter().copied().collect()
+    }
+
+    pub fn selected_row_count(&self) -> usize {
+        self.selected_rows.len()
+    }
+
+    pub fn is_row_selected(&self, row: usize) -> bool {
+        self.selected_rows.contains(&row)
+    }
+
+    pub fn clear_row_selection(&mut self) {
+        self.selected_rows.clear();
+        self.selection_anchor = None;
+    }
+
+    pub fn select_all_rows(&mut self) {
+        if !self.multi_select {
+            return;
+        }
+        self.selected_rows = (0..self.rows.len()).collect();
+        self.selection_anchor = self.selected_rows.iter().next().copied();
+    }
+
+    pub fn apply_row_click(&mut self, row: usize, toggle: bool, range: bool) {
+        if !self.multi_select || row >= self.rows.len() {
+            return;
+        }
+        if range {
+            let anchor = self.selection_anchor.unwrap_or(row);
+            let (start, end) = if anchor <= row {
+                (anchor, row)
+            } else {
+                (row, anchor)
+            };
+            if !toggle {
+                self.selected_rows.clear();
+            }
+            for i in start..=end {
+                if i < self.rows.len() {
+                    self.selected_rows.insert(i);
+                }
+            }
+        } else if toggle {
+            if !self.selected_rows.remove(&row) {
+                self.selected_rows.insert(row);
+            }
+            self.selection_anchor = Some(row);
+        } else {
+            self.selected_rows.clear();
+            self.selected_rows.insert(row);
+            self.selection_anchor = Some(row);
+        }
+    }
+
+    pub fn select_row_if_not_selected(&mut self, row: usize) {
+        if !self.multi_select || row >= self.rows.len() {
+            return;
+        }
+        if !self.selected_rows.contains(&row) {
+            self.selected_rows.clear();
+            self.selected_rows.insert(row);
+            self.selection_anchor = Some(row);
+        }
     }
 
     pub fn set_editing(&mut self, cell: Option<(usize, usize)>, input: Option<Entity<InputState>>) {
@@ -263,6 +375,49 @@ impl TableDelegate for AceGridDelegate {
         Some(px((max_chars as f32 * 8.0 + 36.0).clamp(64.0, 560.0)))
     }
 
+    fn render_tr(
+        &mut self,
+        row_ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        let p = Palette::for_app(cx);
+        div()
+            .id(("row", row_ix))
+            .when(self.multi_select && self.is_row_selected(row_ix), |el| {
+                el.bg(p.selected_bg)
+            })
+    }
+
+    fn context_menu(
+        &mut self,
+        row_ix: usize,
+        menu: PopupMenu,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        let Some(handler) = self.on_grid_action.clone() else {
+            return menu;
+        };
+        self.select_row_if_not_selected(row_ix);
+        cx.notify();
+        let can_delete = !self.selected_rows.is_empty();
+        let select_all = handler.clone();
+        let delete = handler;
+        menu.item(
+            PopupMenuItem::new(t(Msg::SelectAll)).on_click(move |_, window, cx| {
+                select_all(QueryGridAction::SelectAll, window, cx);
+            }),
+        )
+        .item(
+            PopupMenuItem::new(t(Msg::Delete))
+                .disabled(!can_delete)
+                .on_click(move |_, window, cx| {
+                    delete(QueryGridAction::DeleteSelected, window, cx);
+                }),
+        )
+    }
+
     fn render_th(
         &mut self,
         col_ix: usize,
@@ -312,7 +467,10 @@ impl TableDelegate for AceGridDelegate {
             None => (String::new(), false, false),
         };
 
+        let on_click = self.on_cell_click.clone();
+        let on_double_click = self.on_cell_double_click.clone();
         div()
+            .id(SharedString::from(format!("qcell-{row_ix}-{col_ix}")))
             .w_full()
             .overflow_hidden()
             .text_ellipsis()
@@ -322,6 +480,17 @@ impl TableDelegate for AceGridDelegate {
             .when(!is_null, |el| el.text_color(p.text))
             .when(is_numeric, |el| el.text_right())
             .child(text)
+            .when(on_click.is_some() || on_double_click.is_some(), |el| {
+                el.on_click(move |e, window, cx| {
+                    if e.click_count() >= 2 {
+                        if let Some(handler) = on_double_click.as_ref() {
+                            handler(row_ix, col_ix, window, cx);
+                        }
+                    } else if let Some(handler) = on_click.as_ref() {
+                        handler(row_ix, col_ix, window, cx);
+                    }
+                })
+            })
             .into_any_element()
     }
 

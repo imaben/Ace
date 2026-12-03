@@ -52,6 +52,7 @@ actions!(
         PrevWindowTab,
         ToggleConsole,
         DismissModal,
+        QueryResultSelectAll,
         SetLanguageEnglish,
         SetLanguageChinese,
         ToggleLanguage,
@@ -767,6 +768,13 @@ impl Render for AceApp {
                     this.cancel_query_cell_edit(cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &QueryResultSelectAll, window, cx| {
+                let tab = this.active_tab().session.as_ref().map(|s| s.main_tab);
+                match tab {
+                    Some(MainViewTab::Content) => this.select_all_content_rows(window, cx),
+                    _ => this.select_all_query_result_rows(window, cx),
+                }
+            }))
             .child(tab_bar)
             .child(body)
             .when_some(modal, |el, m| el.child(m))
@@ -962,6 +970,7 @@ pub fn run_gui() {
             ),
             mod_binding("cmd-shift-c", "ctrl-shift-c", ToggleConsole, Some("AceApp")),
             KeyBinding::new("escape", DismissModal, Some("AceApp")),
+            mod_binding("cmd-a", "ctrl-a", QueryResultSelectAll, Some("DataTable")),
         ];
         #[cfg(target_os = "macos")]
         let bindings = {

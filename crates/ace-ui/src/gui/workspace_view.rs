@@ -969,6 +969,11 @@ impl AceApp {
         let has_next = offset + loaded < total;
         let has_filter = session.where_clause.is_some();
         let content_loading = session.loading.content();
+        let selected_rows = session
+            .content_table
+            .read(cx)
+            .delegate()
+            .selected_row_count();
 
         let selected_cell_label = session.selected_cell.and_then(|(r, c)| {
             let col_name = session.content_columns.get(c)?;
@@ -1147,13 +1152,23 @@ impl AceApp {
                             })),
                     )
                     .child(
+                        Button::new("cnt-select-all")
+                            .ghost()
+                            .xsmall()
+                            .label(t(Msg::SelectAll))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.select_all_content_rows(window, cx);
+                            })),
+                    )
+                    .child(
                         Button::new("cnt-del-row")
                             .ghost()
                             .xsmall()
+                            .disabled(selected_rows == 0)
                             .icon(Icon::new(Lucide::Minus).size(px(13.)))
-                            .tooltip(t(Msg::DeleteSelectedRow))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.request_delete_selected_row(cx);
+                            .tooltip(t(Msg::Delete))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.request_delete_content_rows(window, cx);
                             })),
                     )
                     .child(
@@ -1187,6 +1202,17 @@ impl AceApp {
                                 this.load_content_page(offset, window, cx);
                             })),
                     )
+                    .when(selected_rows > 0, |el| {
+                        el.child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(p.text_muted)
+                                .child(tf(
+                                    Msg::QueryRowsSelected,
+                                    &[("count", &selected_rows.to_string())],
+                                )),
+                        )
+                    })
                     .child(div().flex_1())
                     // Page size selector
                     .child(
@@ -1713,6 +1739,15 @@ impl AceApp {
         let query_error = session.query_error.clone();
         let query_msg = session.query_message.clone();
         let query_loading = session.loading.query();
+        let selected_rows = session
+            .query_result_table
+            .read(cx)
+            .delegate()
+            .selected_row_count();
+        let has_result_rows = session
+            .query_results
+            .get(session.active_result_idx)
+            .is_some_and(|r| !r.rows.is_empty());
 
         let editor_pane = v_flex()
             .size_full()
@@ -1927,10 +1962,55 @@ impl AceApp {
                     )
                     .into_any_element()
             } else {
-                div()
+                v_flex()
                     .flex_1()
                     .min_h_0()
                     .w_full()
+                    .when(has_result_rows, |el| {
+                        el.child(
+                            h_flex()
+                                .h(px(28.))
+                                .w_full()
+                                .px(px(8.))
+                                .gap(px(6.))
+                                .items_center()
+                                .bg(p.toolbar_bg)
+                                .border_b_1()
+                                .border_color(p.border)
+                                .child(
+                                    Button::new("qres-select-all")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(t(Msg::SelectAll))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.select_all_query_result_rows(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("qres-delete")
+                                        .ghost()
+                                        .xsmall()
+                                        .disabled(selected_rows == 0)
+                                        .icon(Icon::new(Lucide::Trash).size(px(11.)))
+                                        .label(t(Msg::Delete))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.request_delete_query_result_rows(window, cx);
+                                        })),
+                                )
+                                .child(div().flex_1())
+                                .when(selected_rows > 0, |el| {
+                                    el.child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(p.text_muted)
+                                            .child(tf(
+                                                Msg::QueryRowsSelected,
+                                                &[("count", &selected_rows.to_string())],
+                                            )),
+                                    )
+                                }),
+                        )
+                    })
                     .child(loading_pane(
                         "query-result-loading",
                         query_loading,

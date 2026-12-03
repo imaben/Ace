@@ -1,7 +1,7 @@
 //! Method group extracted from `root.rs` so `AceApp` stays the GPUI entity.
 
 use crate::gui::console::ConsoleLog;
-use crate::gui::data_grid::AceGridDelegate;
+use crate::gui::data_grid::{AceGridDelegate, QueryGridAction};
 use crate::gui::root::{
     new_input, query_editor_placeholder, read_input_val, set_input_val, AceApp,
 };
@@ -493,13 +493,45 @@ impl AceApp {
             });
         });
 
+        let content_cell_click = {
+            let weak_self = cx.entity().downgrade();
+            Rc::new(move |row, col, window: &mut Window, cx: &mut App| {
+                let _ = weak_self.update(cx, |this, cx| {
+                    this.on_select_content_cell(row, col, window, cx);
+                });
+            })
+        };
+        let content_cell_double = {
+            let weak_self = cx.entity().downgrade();
+            Rc::new(move |row, col, window: &mut Window, cx: &mut App| {
+                let _ = weak_self.update(cx, |this, cx| {
+                    this.on_select_content_cell(row, col, window, cx);
+                    this.open_selected_cell_editor(window, cx);
+                });
+            })
+        };
+        let content_grid_action = {
+            let weak_self = cx.entity().downgrade();
+            Rc::new(move |action, window: &mut Window, cx: &mut App| {
+                let _ = weak_self.update(cx, |this, cx| match action {
+                    QueryGridAction::SelectAll => this.select_all_content_rows(window, cx),
+                    QueryGridAction::DeleteSelected => {
+                        this.request_delete_content_rows(window, cx)
+                    }
+                });
+            })
+        };
         let content_table = cx.new(|cx| {
             TableState::new(
-                AceGridDelegate::new(t(Msg::NoRows), true).with_on_sort(on_sort),
+                AceGridDelegate::new(t(Msg::NoRows), true)
+                    .with_on_sort(on_sort)
+                    .with_row_multi_select()
+                    .with_on_cell_click(content_cell_click)
+                    .with_on_cell_double_click(content_cell_double)
+                    .with_on_grid_action(content_grid_action),
                 window,
                 cx,
             )
-            .cell_selectable(true)
             .row_selectable(true)
             .col_resizable(true)
             .sortable(true)
@@ -510,15 +542,9 @@ impl AceApp {
             &content_table,
             window,
             move |this, _, ev: &TableEvent, window, cx| match ev {
-                TableEvent::SelectCell(r, c) => {
-                    this.on_select_content_cell(*r, *c, window, cx);
-                }
-                TableEvent::DoubleClickedCell(r, c) => {
-                    this.on_select_content_cell(*r, *c, window, cx);
-                    this.open_selected_cell_editor(window, cx);
-                }
-                TableEvent::SelectRow(r) => {
-                    this.on_select_content_cell(*r, 0, window, cx);
+                TableEvent::SelectRow(r) => this.on_content_row_click(*r, window, cx),
+                TableEvent::RightClickedRow(Some(r)) => {
+                    this.on_content_right_click(*r, window, cx)
                 }
                 _ => {}
             },
@@ -612,13 +638,34 @@ impl AceApp {
         );
         self._subscriptions.push(trg_sub);
 
+        let query_edit_handler = {
+            let weak_self = cx.entity().downgrade();
+            Rc::new(move |row, col, window: &mut Window, cx: &mut App| {
+                let _ = weak_self.update(cx, |this, cx| {
+                    this.begin_query_cell_edit(row, col, window, cx);
+                });
+            })
+        };
+        let query_grid_action = {
+            let weak_self = cx.entity().downgrade();
+            Rc::new(move |action, window: &mut Window, cx: &mut App| {
+                let _ = weak_self.update(cx, |this, cx| match action {
+                    QueryGridAction::SelectAll => this.select_all_query_result_rows(window, cx),
+                    QueryGridAction::DeleteSelected => {
+                        this.request_delete_query_result_rows(window, cx)
+                    }
+                });
+            })
+        };
         let query_result_table = cx.new(|cx| {
             TableState::new(
-                AceGridDelegate::new(t(Msg::RunQueryToSeeResults), false),
+                AceGridDelegate::new(t(Msg::RunQueryToSeeResults), false)
+                    .with_row_multi_select()
+                    .with_on_cell_double_click(query_edit_handler)
+                    .with_on_grid_action(query_grid_action),
                 window,
                 cx,
             )
-            .cell_selectable(true)
             .row_selectable(true)
             .col_resizable(true)
             .row_header(false)
@@ -626,10 +673,12 @@ impl AceApp {
         let qres_sub = cx.subscribe_in(
             &query_result_table,
             window,
-            move |this, _, ev: &TableEvent, window, cx| {
-                if let TableEvent::DoubleClickedCell(r, c) = ev {
-                    this.begin_query_cell_edit(*r, *c, window, cx);
+            move |this, _, ev: &TableEvent, window, cx| match ev {
+                TableEvent::SelectRow(r) => this.on_query_result_row_click(*r, window, cx),
+                TableEvent::RightClickedRow(Some(r)) => {
+                    this.on_query_result_right_click(*r, window, cx)
                 }
+                _ => {}
             },
         );
         self._subscriptions.push(qres_sub);

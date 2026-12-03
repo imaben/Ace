@@ -22,6 +22,10 @@ impl AceApp {
             self.execute_query_cell_update(window, cx);
             return;
         }
+        if matches!(self.modal, Some(ModalState::ConfirmQueryDelete { .. })) {
+            self.execute_query_result_delete(window, cx);
+            return;
+        }
         if matches!(self.modal, Some(ModalState::Notice { .. })) {
             self.modal = None;
             cx.notify();

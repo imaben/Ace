@@ -155,6 +155,128 @@ pub fn value_from_edited_text(original: &Value, new_text: &str, set_null: bool) 
     }
 }
 
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryDeletePlan {
+    pub sql: String,
+    pub database: Option<String>,
+    pub table: String,
+    pub row_indexes: Vec<usize>,
+}
+
+pub struct QueryDeleteRequest<'a> {
+    pub dialect: &'a Arc<dyn Dialect>,
+    pub current_database: &'a str,
+    pub source_sql: Option<&'a str>,
+    pub result: &'a QueryResult,
+    pub row_indexes: &'a [usize],
+    pub table_meta: Option<&'a TableMeta>,
+    pub object_is_view: bool,
+}
+
+impl QueryUpdateError {
+    /// Rewrite user-facing "Cannot update" text when the same safety checks
+    /// are used to refuse a DELETE.
+    pub fn into_delete(self) -> Self {
+        match self {
+            Self::Unsupported(msg) => {
+                Self::Unsupported(msg.replace("Cannot update", "Cannot delete"))
+            }
+            other => other,
+        }
+    }
+}
+
+/// Build one DELETE per selected row, or explain why the result is not safely
+/// deletable. Each statement uses the primary key, or a unique key. A DELETE
+/// without a precise WHERE clause is never generated.
+pub fn build_query_result_delete(
+    req: QueryDeleteRequest<'_>,
+) -> Result<QueryDeletePlan, QueryUpdateError> {
+    if req.object_is_view {
+        return Err(QueryUpdateError::Unsupported(
+            "Cannot delete: the target is a view".into(),
+        ));
+    }
+    if req.row_indexes.is_empty() {
+        return Err(QueryUpdateError::Unsupported(
+            "Cannot delete: no rows are selected".into(),
+        ));
+    }
+
+    if let Some(sql) = req.source_sql {
+        updatable_select_table(sql)
+            .map_err(QueryUpdateError::Unsupported)
+            .map_err(QueryUpdateError::into_delete)?;
+    }
+
+    let table_ref = resolve_table(req.source_sql, req.result, req.current_database)
+        .map_err(QueryUpdateError::into_delete)?;
+    let database = table_ref.database.as_deref().filter(|s| !s.is_empty()).or(
+        if req.current_database.is_empty() {
+            None
+        } else {
+            Some(req.current_database)
+        },
+    );
+    let target = req.dialect.qualified_name(database, &table_ref.table);
+
+    let mut statements = Vec::new();
+    for &row_index in req.row_indexes {
+        let row = req.result.rows.get(row_index).ok_or_else(|| {
+            QueryUpdateError::Unsupported(format!(
+                "Cannot delete: selected row {} is no longer available",
+                row_index + 1
+            ))
+        })?;
+        let keys = resolve_key_columns(req.result, row, req.table_meta, &table_ref).map_err(
+            |err| match err {
+                QueryUpdateError::NeedTableMeta { .. } => err,
+                other => match other.into_delete() {
+                    QueryUpdateError::Unsupported(msg) => QueryUpdateError::Unsupported(format!(
+                        "Row {}: {msg}",
+                        row_index + 1
+                    )),
+                    other => other,
+                },
+            },
+        )?;
+        if keys.is_empty() {
+            return Err(QueryUpdateError::Unsupported(format!(
+                "Cannot delete: row {} cannot be identified uniquely",
+                row_index + 1
+            )));
+        }
+        let where_parts: Vec<String> = keys
+            .iter()
+            .map(|(col, value)| {
+                format!(
+                    "{} = {}",
+                    req.dialect.quote_ident(col),
+                    req.dialect.format_value(value)
+                )
+            })
+            .collect();
+        if where_parts.is_empty() {
+            return Err(QueryUpdateError::Unsupported(
+                "Cannot delete: refusing to generate a DELETE without a precise WHERE clause"
+                    .into(),
+            ));
+        }
+        statements.push(format!(
+            "DELETE FROM {target} WHERE {}",
+            where_parts.join(" AND ")
+        ));
+    }
+
+    Ok(QueryDeletePlan {
+        sql: statements.join(";\n") + ";",
+        database: database.map(|s| s.to_string()),
+        table: table_ref.table,
+        row_indexes: req.row_indexes.to_vec(),
+    })
+}
+
 fn looks_like_signed_int(s: &str) -> bool {
     let t = s.as_bytes();
     if t.is_empty() {
@@ -782,5 +904,256 @@ mod tests {
         })
         .unwrap_err();
         assert!(err.to_string().contains("NULL"));
+    }
+
+    fn delete_req<'a>(
+        dialect: &'a Arc<dyn Dialect>,
+        result: &'a QueryResult,
+        rows: &'a [usize],
+        source_sql: Option<&'a str>,
+        table_meta: Option<&'a TableMeta>,
+        object_is_view: bool,
+    ) -> QueryDeleteRequest<'a> {
+        QueryDeleteRequest {
+            dialect,
+            current_database: "app",
+            source_sql,
+            result,
+            row_indexes: rows,
+            table_meta,
+            object_is_view,
+        }
+    }
+
+    #[test]
+    fn deletes_single_row_using_pk_flag() {
+        let res = result(
+            vec![
+                col("id", Some("users"), Some("id"), true),
+                col("name", Some("users"), Some("name"), false),
+            ],
+            vec![
+                vec![Value::I64(1), Value::String("Ada".into())],
+                vec![Value::I64(2), Value::String("Grace".into())],
+            ],
+        );
+        let dialect = mysql();
+        let plan = build_query_result_delete(delete_req(
+            &dialect,
+            &res,
+            &[0],
+            Some("SELECT * FROM users"),
+            None,
+            false,
+        ))
+        .unwrap();
+        assert_eq!(
+            plan.sql,
+            "DELETE FROM `app`.`users` WHERE `id` = 1;"
+        );
+        assert_eq!(plan.table, "users");
+        assert_eq!(plan.row_indexes, vec![0]);
+    }
+
+    #[test]
+    fn deletes_multiple_rows_as_separate_statements() {
+        let res = result(
+            vec![
+                col("id", Some("users"), Some("id"), true),
+                col("name", Some("users"), Some("name"), false),
+            ],
+            vec![
+                vec![Value::I64(1), Value::String("Ada".into())],
+                vec![Value::I64(2), Value::String("Grace".into())],
+                vec![Value::I64(3), Value::String("Alan".into())],
+            ],
+        );
+        let dialect = mysql();
+        let plan = build_query_result_delete(delete_req(
+            &dialect,
+            &res,
+            &[0, 2],
+            Some("SELECT * FROM users"),
+            None,
+            false,
+        ))
+        .unwrap();
+        assert_eq!(
+            plan.sql,
+            "DELETE FROM `app`.`users` WHERE `id` = 1;\nDELETE FROM `app`.`users` WHERE `id` = 3;"
+        );
+        assert_eq!(plan.row_indexes, vec![0, 2]);
+    }
+
+    #[test]
+    fn deletes_using_unique_index_when_no_primary_key() {
+        let res = result(
+            vec![
+                col("email", None, None, false),
+                col("name", None, None, false),
+            ],
+            vec![vec![
+                Value::String("a@x.com".into()),
+                Value::String("Ada".into()),
+            ]],
+        );
+        let meta = TableMeta {
+            name: "accounts".into(),
+            database: "app".into(),
+            engine: None,
+            charset: None,
+            collation: None,
+            comment: None,
+            auto_increment: None,
+            create_options: None,
+            columns: vec![empty_col("email", false), empty_col("name", false)],
+            indexes: vec![IndexMeta {
+                name: "accounts_email_key".into(),
+                columns: vec![IndexColumn {
+                    name: "email".into(),
+                    sub_part: None,
+                    descending: false,
+                }],
+                unique: true,
+                primary: false,
+                index_type: "UNIQUE".into(),
+                comment: None,
+            }],
+            foreign_keys: Vec::new(),
+            create_sql: None,
+        };
+        let dialect = mysql();
+        let plan = build_query_result_delete(delete_req(
+            &dialect,
+            &res,
+            &[0],
+            Some("SELECT email, name FROM accounts"),
+            Some(&meta),
+            false,
+        ))
+        .unwrap();
+        assert_eq!(
+            plan.sql,
+            "DELETE FROM `app`.`accounts` WHERE `email` = 'a@x.com';"
+        );
+    }
+
+    #[test]
+    fn refuses_delete_when_key_missing_from_result() {
+        let res = result(
+            vec![col("name", None, None, false)],
+            vec![vec![Value::String("Ada".into())]],
+        );
+        let meta = TableMeta {
+            name: "users".into(),
+            database: "app".into(),
+            engine: None,
+            charset: None,
+            collation: None,
+            comment: None,
+            auto_increment: None,
+            create_options: None,
+            columns: vec![empty_col("id", true), empty_col("name", false)],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            create_sql: None,
+        };
+        let dialect = mysql();
+        let err = build_query_result_delete(delete_req(
+            &dialect,
+            &res,
+            &[0],
+            Some("SELECT name FROM users"),
+            Some(&meta),
+            false,
+        ))
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("id") || msg.contains("key column"), "{msg}");
+        assert!(msg.contains("Cannot delete") || msg.starts_with("Row "), "{msg}");
+    }
+
+    #[test]
+    fn refuses_unsafe_deletes() {
+        let dialect = mysql();
+        let view = result(
+            vec![
+                col("id", Some("v"), Some("id"), true),
+                col("name", Some("v"), Some("name"), false),
+            ],
+            vec![vec![Value::I64(1), Value::String("Ada".into())]],
+        );
+        let err = build_query_result_delete(delete_req(
+            &dialect,
+            &view,
+            &[0],
+            Some("SELECT * FROM v"),
+            None,
+            true,
+        ))
+        .unwrap_err();
+        assert!(err.to_string().contains("view"));
+
+        let null_key = result(
+            vec![
+                col("id", Some("users"), Some("id"), true),
+                col("name", Some("users"), Some("name"), false),
+            ],
+            vec![vec![Value::Null, Value::String("Ada".into())]],
+        );
+        let err = build_query_result_delete(delete_req(
+            &dialect,
+            &null_key,
+            &[0],
+            Some("SELECT * FROM users"),
+            None,
+            false,
+        ))
+        .unwrap_err();
+        assert!(err.to_string().contains("NULL"), "{}", err);
+
+        let err = build_query_result_delete(delete_req(
+            &dialect,
+            &view,
+            &[],
+            Some("SELECT * FROM users"),
+            None,
+            false,
+        ))
+        .unwrap_err();
+        assert!(err.to_string().contains("no rows"), "{}", err);
+
+        let no_key = result(
+            vec![col("name", Some("notes"), Some("name"), false)],
+            vec![vec![Value::String("Ada".into())]],
+        );
+        let meta = TableMeta {
+            name: "notes".into(),
+            database: "app".into(),
+            engine: None,
+            charset: None,
+            collation: None,
+            comment: None,
+            auto_increment: None,
+            create_options: None,
+            columns: vec![empty_col("name", false)],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            create_sql: None,
+        };
+        let err = build_query_result_delete(delete_req(
+            &dialect,
+            &no_key,
+            &[0],
+            Some("SELECT name FROM notes"),
+            Some(&meta),
+            false,
+        ))
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("primary or unique key"),
+            "{}",
+            err
+        );
     }
 }

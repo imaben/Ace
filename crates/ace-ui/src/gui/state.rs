@@ -320,6 +320,20 @@ pub struct PendingQueryUpdate {
     pub set_null: bool,
 }
 
+/// Where a confirmed row DELETE should refresh after it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowDeleteTarget {
+    QueryResult,
+    Content,
+}
+
+/// Selected result rows waiting to be turned into a DELETE confirmation.
+#[derive(Clone)]
+pub struct PendingQueryDelete {
+    pub row_indexes: Vec<usize>,
+    pub target: RowDeleteTarget,
+}
+
 pub enum ConfirmAction {
     DeleteFavorite(Uuid),
     DropDatabase(String),
@@ -364,6 +378,11 @@ pub enum ModalState {
         col: usize,
         new_cell: GridCell,
         original: GridCell,
+    },
+    ConfirmQueryDelete {
+        sql: String,
+        row_indexes: Vec<usize>,
+        target: RowDeleteTarget,
     },
     Notice {
         title: String,
