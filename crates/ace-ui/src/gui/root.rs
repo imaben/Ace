@@ -74,7 +74,6 @@ pub struct AceApp {
     pub(crate) _modal_subscriptions: Vec<Subscription>,
     pub(crate) allow_close: bool,
     pub(crate) draft_save_epoch: u64,
-    pub(crate) window_handle: AnyWindowHandle,
     pub(crate) last_export_dir: Option<PathBuf>,
 }
 
@@ -567,7 +566,6 @@ impl AceApp {
             _modal_subscriptions: Vec::new(),
             allow_close: false,
             draft_save_epoch: 0,
-            window_handle: window.window_handle(),
             last_export_dir: None,
         }
     }

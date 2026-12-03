@@ -895,10 +895,7 @@ fn starts_keyword(s: &str, i: usize, kw: &str) -> bool {
     if rest.len() < kw.len() || !rest[..kw.len()].eq_ignore_ascii_case(kw) {
         return false;
     }
-    match rest[kw.len()..].chars().next() {
-        Some(c) if c.is_ascii_alphanumeric() || c == '_' => false,
-        _ => true,
-    }
+    !matches!(rest[kw.len()..].chars().next(), Some(c) if c.is_ascii_alphanumeric() || c == '_')
 }
 
 fn parse_sql_ident(s: &str, i: usize) -> Option<(String, usize)> {
