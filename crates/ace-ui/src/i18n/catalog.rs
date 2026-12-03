@@ -527,4 +527,10 @@ define_messages! {
     SqliteCannotAlterTableComment => { en: "SQLite does not support table comments.", zh: "SQLite 不支持表注释。" },
     SqliteCannotDropPrimaryKey => { en: "SQLite cannot drop a primary key from an existing table.", zh: "SQLite 不能从已有表删除主键。" },
     UnsupportedDdl => { en: "{engine} does not support {operation}.", zh: "{engine} 不支持{operation}。" },
+    CloseWindowTitle => { en: "Close Window?", zh: "关闭窗口？" },
+    CloseWindowMessage => { en: "This window has written queries. They will be saved, and will still be there the next time you open the same connection.", zh: "此窗口中已编写查询。查询会被暂存，下次打开同一连接时仍会恢复。" },
+    CloseWindowConfirm => { en: "Close Window", zh: "关闭窗口" },
+    QuitWithQueriesTitle => { en: "Quit Ace?", zh: "退出 Ace？" },
+    QuitWithQueriesMessage => { en: "You have written queries in open windows. They will be saved, and will still be there the next time you open the same connections.", zh: "当前窗口中已编写查询。查询会被暂存，下次打开同一连接时仍会恢复。" },
+    QuitWithQueriesConfirm => { en: "Quit", zh: "退出" },
 }

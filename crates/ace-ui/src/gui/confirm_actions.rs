@@ -31,6 +31,12 @@ impl AceApp {
             return;
         };
         match action {
+            ConfirmAction::CloseWindow => {
+                self.confirm_close_window(window, cx);
+            }
+            ConfirmAction::QuitApp => {
+                self.confirm_quit_app(cx);
+            }
             ConfirmAction::DeleteFavorite(id) => {
                 self.favorites.remove(id);
                 let _ = delete_password(&id.to_string());

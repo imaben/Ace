@@ -132,6 +132,7 @@ pub struct WorkspaceSession {
     pub table_comment_input: Entity<InputState>,
 
     // Query view
+    pub query_draft_key: String,
     pub query_editor: Entity<EditorState>,
     pub query_results: Vec<QueryResult>,
     pub query_source_sqls: Vec<String>,
@@ -346,6 +347,8 @@ pub enum ConfirmAction {
         table: String,
         row_ix: usize,
     },
+    CloseWindow,
+    QuitApp,
 }
 
 pub enum ModalState {

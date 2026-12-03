@@ -351,6 +351,10 @@ impl AceApp {
                         }
                         if let Some(restore) = restore {
                             this.apply_duplicate_restore(tab_id, restore, window, cx);
+                        } else if let Some(session) = this.session_by_tab_mut(tab_id) {
+                            let key = session.query_draft_key.clone();
+                            let editor = session.query_editor.clone();
+                            this.restore_query_draft(&editor, &key, window, cx);
                         }
                     }
                     Err(e) => {
@@ -680,6 +684,9 @@ impl AceApp {
             &query_editor,
             window,
             |this, _, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    this.schedule_save_query_drafts(window, cx);
+                }
                 if matches!(
                     ev,
                     InputEvent::PressEnter {
@@ -693,6 +700,7 @@ impl AceApp {
         );
         self._subscriptions.push(qed_sub);
 
+        let query_draft_key = self.query_draft_key_for(tab_id, &info);
         WorkspaceSession {
             info,
             conn: bundle.conn,
@@ -736,6 +744,7 @@ impl AceApp {
             selected_cell: None,
             cell_edit_input,
             table_comment_input: new_input(window, cx, "", t(Msg::TableComment), false),
+            query_draft_key,
             query_editor,
             query_results: Vec::new(),
             query_source_sqls: Vec::new(),
@@ -764,6 +773,7 @@ impl AceApp {
 
     pub(crate) fn disconnect_active_tab(&mut self, cx: &mut Context<Self>) {
         if let Some(session) = self.active_tab_mut().session.take() {
+            self.save_session_query_draft(&session, cx);
             let conn = session.conn;
             tokio_rt().spawn(async move {
                 let _ = conn.close().await;
@@ -816,6 +826,9 @@ impl AceApp {
             tokio_rt().spawn(async move {
                 let _ = old.close().await;
             });
+            if let Some(session) = self.active_tab().session.as_ref() {
+                self.save_session_query_draft(session, cx);
+            }
             self.active_tab_mut().session = None;
             self.connect_tab(tab_id, info, None, window, cx);
             return;

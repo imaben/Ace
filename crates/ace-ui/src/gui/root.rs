@@ -70,6 +70,9 @@ pub struct AceApp {
     pub(crate) focus_handle: FocusHandle,
     pub(crate) _subscriptions: Vec<Subscription>,
     pub(crate) _modal_subscriptions: Vec<Subscription>,
+    pub(crate) allow_close: bool,
+    pub(crate) draft_save_epoch: u64,
+    pub(crate) window_handle: AnyWindowHandle,
 }
 
 impl Drop for AceApp {
@@ -559,6 +562,9 @@ impl AceApp {
             focus_handle,
             _subscriptions: subs,
             _modal_subscriptions: Vec::new(),
+            allow_close: false,
+            draft_save_epoch: 0,
+            window_handle: window.window_handle(),
         }
     }
 
@@ -624,6 +630,7 @@ impl AceApp {
         };
         let removed = self.tabs.remove(idx);
         if let Some(session) = removed.session {
+            self.save_session_query_draft(&session, cx);
             let conn = session.conn;
             tokio_rt().spawn(async move {
                 let _ = conn.close().await;
@@ -737,7 +744,9 @@ impl Render for AceApp {
             }))
             .on_action(cx.listener(|this, _: &CloseWindowTab, window, cx| {
                 if this.tabs.len() <= 1 {
-                    window.remove_window();
+                    if this.request_close_window(cx) {
+                        window.remove_window();
+                    }
                 } else {
                     let idx = this.active_tab;
                     this.close_tab(idx, window, cx);
@@ -864,7 +873,18 @@ pub(crate) fn open_main_window(cx: &mut App) {
     opts.window_bounds = Some(WindowBounds::Windowed(bounds));
     opts.window_min_size = Some(size(px(860.), px(540.)));
 
-    if let Err(err) = open_window(opts, cx, |window, cx| cx.new(|cx| AceApp::new(window, cx))) {
+    if let Err(err) = open_window(opts, cx, |window, cx| {
+        let view = cx.new(|cx| AceApp::new(window, cx));
+        crate::gui::query_stash::register_instance(view.downgrade());
+        window.on_window_should_close(cx, {
+            let view = view.downgrade();
+            move |window, cx| {
+                view.update(cx, |app, cx| app.on_window_should_close(window, cx))
+                    .unwrap_or(true)
+            }
+        });
+        view
+    }) {
         tracing::error!("Failed to open Ace window: {err:?}");
     }
 }
@@ -886,7 +906,7 @@ pub fn run_gui() {
         let settings = ace_store::load_settings().unwrap_or_default();
         init_from_setting(&settings.general.language);
         cx.on_action(|_: &Quit, cx| {
-            cx.quit();
+            AceApp::handle_global_quit(cx);
         });
         cx.on_action(|_: &NewWindow, cx| {
             open_main_window(cx);

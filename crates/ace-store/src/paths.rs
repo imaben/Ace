@@ -39,6 +39,10 @@ pub fn history_db_path() -> PathBuf {
     data_dir().join("history.sqlite3")
 }
 
+pub fn query_drafts_path() -> PathBuf {
+    data_dir().join("query_drafts.json")
+}
+
 pub fn home_dir() -> Option<PathBuf> {
     UserDirs::new().map(|u| u.home_dir().to_path_buf())
 }

@@ -12,6 +12,7 @@ mod favorites;
 pub mod loading;
 pub mod modals;
 mod query_edit;
+mod query_stash;
 pub mod root;
 pub mod runtime;
 mod sa_theme;
