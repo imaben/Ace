@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Sign release artifacts with minisign. The secret key is read from
 # ACE_MINISIGN_SECRET_KEY or ACE_MINISIGN_SECRET_KEY_FILE and is never printed.
+# Set ACE_MINISIGN_PASSWORD for non-interactive signing with an encrypted key.
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
@@ -36,6 +37,11 @@ for file in "$@"; do
     echo "missing artifact: $file" >&2
     exit 1
   fi
-  minisign -S -q -s "$KEY_FILE" -W -t "version:${VERSION}" -m "$file"
+  sign_args=(-S -q -s "$KEY_FILE" -t "version:${VERSION}" -m "$file")
+  if [[ -n "${ACE_MINISIGN_PASSWORD:-}" ]]; then
+    minisign "${sign_args[@]}" <<< "$ACE_MINISIGN_PASSWORD"
+  else
+    minisign "${sign_args[@]}"
+  fi
   echo "signed $(basename "$file")"
 done

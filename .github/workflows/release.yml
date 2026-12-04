@@ -280,6 +280,7 @@ jobs:
         env:
           ACE_VERSION: ${{ steps.meta.outputs.version }}
           ACE_MINISIGN_SECRET_KEY: ${{ secrets.ACE_MINISIGN_SECRET_KEY }}
+          ACE_MINISIGN_PASSWORD: ${{ secrets.ACE_MINISIGN_PASSWORD }}
         run: |
           chmod +x packaging/sign-artifacts.sh
           mapfile -t files < <(find artifacts -maxdepth 1 -type f ! -name '*.minisig' ! -name 'SHA256SUMS.txt')
