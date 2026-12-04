@@ -7,53 +7,37 @@ Ace 是面向 **MySQL**、**MariaDB**、**PostgreSQL**、**人大金仓 Kingbase
 [Sequel Ace](https://github.com/Sequel-Ace/Sequel-Ace) 独立实现，图形界面基于
 [GPUI Kit](https://crates.io/crates/gpui-kit) 0.10.0。
 
-当前仓库版本为 **0.1.0-preview**。项目仍处于早期阶段：已经能完成一部分工作，但许多
-Sequel Ace 工作流尚未齐备。
+当前源码版本为 **0.1.0**。
 
-## 项目状态
+## 下载
 
-- Preview 安装包将以 GitHub pre-release 发布，标签为 `v0.1.0-preview`。在该版本发布前，试用方式仍是从源码构建。
-- 仓库里还没有官方截图，因此本说明也不放置截图。
-- `FEATURES.md` 和 `ARCHITECTURE.md` 是开发备忘，可能落后于代码。请以源码和本说明为准。
+打开 [GitHub Releases](https://github.com/imaben/Ace/releases)，展开已发布版本的 **Assets**，选择对应平台的安装包。
+
+| 平台 | 安装包 |
+|------|--------|
+| Windows x64 | NSIS `.exe` 安装包或便携版 `.zip` |
+| macOS Apple Silicon | `.dmg` |
+| Linux x86-64 | `.AppImage` |
+
+Windows 和 macOS 首次启动时可能显示系统安全提示。发布流程为应用内更新提供 minisign 签名。
 
 ## 功能
 
-当前代码里已经具备的能力包括：
-
-- 默认打开桌面 GUI，同时提供查询、导出、交互式 shell 和本地 MCP 服务的命令行。
-- 连接收藏夹，支持导入/导出 Sequel Ace / Sequel Pro 的 favorites plist。
-- 连接方式：TCP/IP、Socket、SSH 隧道、AWS RDS IAM、Vault（Vault 的 OIDC
-  浏览器回调仍是桩实现）。
-- SSL/TLS（含 CA / 客户端证书），以及在非 SSL 下为 `caching_sha2_password`
-  请求服务器 RSA 公钥。
-- 浏览结构、内容、关系、触发器和表信息；自定义 SQL 带有高亮和补全辅助。
-- 附带演示用 SQLite 数据库 `demo/demo.db`，无需服务器也能打开应用。
-- 命令行可将查询结果导出为 SQL、CSV、XML、HTML、DOT 或 JSON。
-- 界面支持英文和简体中文。默认跟随系统语言（`zh*` 环境使用中文）；可随时在设置页、标签栏语言按钮或“查看”菜单中切换，选择会写入 `settings.toml` 的 `general.language`。
-- 设置页可查看版本号、主题、语言、About 和更新状态。发布 GitHub Release 后，应用可以检查、下载并用签名校验安装包，经你在设置页确认后再安装并重启。
-- `ace update-check` 会报告是否有更新的 GitHub Release（含 pre-release）。它本身不安装；桌面应用负责完成校验后的更新。
+- **连接。** 支持收藏夹分组、搜索及 Sequel Ace / Sequel Pro plist 导入导出。可用连接方式视数据库而定，包括 TCP/IP、Socket、SSH 隧道、AWS RDS IAM，以及带 CA 和客户端证书的 TLS。
+- **窗口与标签。** 支持多窗口、多连接标签和复制已连接标签。Windows 上可以左右拖动排序、拖到另一个 Ace 窗口，或拖出为独立窗口。移动标签会保留原连接和工作区状态。
+- **浏览与编辑。** 支持侧栏对象置顶、分页、列排序、按列条件或自定义 `WHERE` 筛选，以及编辑符合条件的数据行。结构视图按数据库方言提供字段、索引、外键、触发器和表注释操作。
+- **SQL 查询。** 可执行光标所在语句、选中语句或全文，支持高亮、基于库表结构的补全、格式化和 `EXPLAIN`。可切换多个结果集，查看查询历史和收藏，并按连接恢复 SQL 草稿。
+- **导入导出。** 支持导入 SQL 文件，以及导出查询结果、当前页或选中表。整表导出可沿用当前筛选和排序。桌面导出支持 SQL、CSV、JSON、XML、HTML；命令行还支持 DOT 导出和交互式 Shell，也可启动本地 MCP 服务。
+- **设置与更新。** 主题和语言可跟随系统，也可在设置页手动选择。桌面端可检查更新、验证下载包签名，并在确认后安装。`ace update-check` 可检查更新，包括预发行版。
+- **本地试用。** 源码仓库附带 SQLite 示例库 `demo/demo.db`，无需启动数据库服务器。
 
 ## 已知限制
 
-- 许多 Sequel Ace 功能尚未完成（多窗口会话、可视化过滤器、其余偏好设置分项、
-  用户/进程管理、完整 Bundle 系统等）。详细清单见 `FEATURES.md`。
-- 保存的密码写入本地 `credentials.json`，并不使用系统钥匙串 / 凭据管理器。
-- Vault OIDC 登录尚未完整实现。
-- 尚未实现 Keep-Alive、断线检测和自动重连。
-- GUI 中的导入/导出覆盖范围比命令行辅助功能更窄。
-- SQL 编辑器相对 Sequel Ace 仍在完善中。
+- 保存的密码位于本地 `credentials.json`。系统钥匙串集成和 Vault OIDC 浏览器登录尚未完成。
+- Keep-alive、断线检测和自动重连尚未实现。
+- 行编辑范围受数据库方言及可用行标识限制。可视化筛选、CSV 字段映射和完整会话文件兼容仍待完善。
 
-## 平台支持
-
-代码面向 Windows、macOS 和 Linux 编写，但这不等于已经在各平台提供经过完整验证的发行版。
-
-| 平台 | 已验证内容 | 不能声称的内容 |
-|------|------------|----------------|
-| Windows（x64，MSVC） | 本仓库可在本地开发并编译 | 没有已发布的安装包、便携 ZIP 或商店版本 |
-| macOS | GitHub Actions 在 `macos-latest` 上编译；`packaging/build-macos-app.sh` 可打包 `.app` / 可选 DMG | 没有已发布的 `.dmg`、Homebrew cask 或签名分发 |
-| Linux | GitHub Actions 在安装 CI 中列出的 GPUI 系统库后于 `ubuntu-latest` 上编译 | 没有已发布的 AppImage、`.deb`、Flathub 或发行版软件包 |
-
-CI 目前会在 `windows-latest`、`macos-latest` 和 `ubuntu-latest` 上构建并测试。CI 编译通过并不等于已经有可交付的安装包。
+实现范围和待补功能见 [功能清单](FEATURES.md)。
 
 ## 从源码构建
 
@@ -99,17 +83,18 @@ Ace 使用包标识符 `com.ace.app` 保存设置和本地数据：
 
 | 文件 | Windows 典型路径 | macOS 典型路径 | Linux 典型路径 |
 |------|------------------|----------------|----------------|
-| `settings.toml` | `%APPDATA%\com.ace.app\settings.toml` | `~/Library/Application Support/com.ace.app/settings.toml` | `~/.config/com.ace.app/settings.toml` |
-| `favorites.json` | `%APPDATA%\com.ace.app\favorites.json` | `~/Library/Application Support/com.ace.app/favorites.json` | `~/.local/share/com.ace.app/favorites.json` |
-| `credentials.json` | `%APPDATA%\com.ace.app\credentials.json` | `~/Library/Application Support/com.ace.app/credentials.json` | `~/.local/share/com.ace.app/credentials.json` |
-| `history.sqlite3` | `%APPDATA%\com.ace.app\history.sqlite3` | `~/Library/Application Support/com.ace.app/history.sqlite3` | `~/.local/share/com.ace.app/history.sqlite3` |
+| `settings.toml` | `%APPDATA%\com.ace.app\config\settings.toml` | `~/Library/Application Support/com.ace.app/settings.toml` | `~/.config/com.ace.app/settings.toml` |
+| `favorites.json` | `%APPDATA%\com.ace.app\data\favorites.json` | `~/Library/Application Support/com.ace.app/favorites.json` | `~/.local/share/com.ace.app/favorites.json` |
+| `credentials.json` | `%APPDATA%\com.ace.app\data\credentials.json` | `~/Library/Application Support/com.ace.app/credentials.json` | `~/.local/share/com.ace.app/credentials.json` |
+| `history.sqlite3` | `%APPDATA%\com.ace.app\data\history.sqlite3` | `~/Library/Application Support/com.ace.app/history.sqlite3` | `~/.local/share/com.ace.app/history.sqlite3` |
+| `query_drafts.json` | `%APPDATA%\com.ace.app\data\query_drafts.json` | `~/Library/Application Support/com.ace.app/query_drafts.json` | `~/.local/share/com.ace.app/query_drafts.json` |
 
 如果无法解析平台目录，Ace 会回退到本地 `.ace/` 目录。此前本地开发数据若写在
 `com.Ace.Ace`（或 `%APPDATA%\Ace\Ace`）下，不会自动迁移。
 
 卸载源码构建时，删除 `ace` / `ace.exe` 即可（若使用过打包脚本，同时删除
-`Ace.app`）。如果也要清除收藏夹、密码和查询历史，请再删除上表中的目录。
-Windows 安装包自带卸载程序；源码构建和便携版没有。应用本身也不会自动删除这些数据文件。
+`Ace.app`）。如果也要清除收藏夹、密码、查询历史和 SQL 草稿，请再删除上表中的目录。
+Windows 安装包自带卸载程序。
 
 请将 `credentials.json` 视为敏感文件，它是本地 JSON 密码存储。
 
@@ -129,6 +114,7 @@ Windows 安装包自带卸载程序；源码构建和便携版没有。应用本
 | `ace-mcp` | 本地 MCP HTTP 服务 |
 | `ace-store` | 设置、收藏夹、凭据、查询历史 |
 | `ace-ui` | GPUI 桌面界面 |
+| `ace-update` | 发现发行版、签名校验和更新安装 |
 | `ace-app` | 应用程序二进制（`ace`） |
 
 ## 参与贡献

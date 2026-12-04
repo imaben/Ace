@@ -1,137 +1,97 @@
 # Sequel Ace → Ace 功能对照清单
 
-> 对照仓库：https://github.com/Sequel-Ace/Sequel-Ace
-> 状态：`[ ]` 未做 · `[~]` 进行中 · `[x]` 已对齐  
-> 规则：**未勾选项不得宣称完成；每项必须对照源码/XIB 验收。**
+> 以 Ace 0.1.0 当前实现为准。对照项目为 [Sequel Ace](https://github.com/Sequel-Ace/Sequel-Ace)。
+>
+> `[x]` 已实现本条所述能力 · `[~]` 部分实现 · `[ ]` 尚未实现。数据库操作受方言及账号权限限制。
 
-## A. 连接与收藏夹（ConnectionView）
+## A. 连接与收藏夹
 
-- [x] TCP/IP 连接（host/user/password/port/database）
-- [x] Socket 连接（socket path）
-- [x] SSH Tunnel（ssh host/user/password/key/port/remote socket）
-- [x] AWS IAM（profile/region + 自动 SSL）— 表单齐，驱动侧 token 已接
-- [x] Vault OIDC（vault host/port/mount/role）— 表单齐，OIDC 浏览器回调仍 stub
-- [x] SSL：Require SSL、CA/客户端证书/密钥文件
-- [x] RSA public key 请求（caching_sha2 非 SSL）
-- [x] 时区：Server / System / Fixed
-- [x] 连接名称 + 颜色标签（colorIndex）
-- [~] 收藏夹树：分组 / 展开折叠 / 拖拽排序 — 已有分组与列表，缺拖拽与折叠
-- [~] 收藏夹搜索、去重、复制、删除确认 — 搜索/复制/删除确认已有，缺去重提示
-- [x] 收藏夹导入/导出（Sequel Ace / Sequel Pro plist）
-- [ ] Keychain 存密码
-- [x] 连接字符串解析
-- [ ] 断线检测 / Keep-Alive / 自动重连 / 丢失对话框
-- [ ] SSH Askpass / 主机指纹确认 / ssh_config
-- [x] 基础连接表单 + Demo SQLite
+- [x] TCP/IP、Unix Socket、SSH 隧道和 SQLite 本地文件连接。
+- [x] AWS RDS IAM 令牌及 TLS，支持配置 AWS profile 和 region。
+- [x] TLS 配置、CA 和客户端证书、MySQL `caching_sha2_password` 的 RSA 公钥请求。
+- [x] 连接名称、颜色标签、时区设置、连接字符串解析及 SQLite 示例库。
+- [x] 收藏夹分组、展开折叠、搜索、复制和删除确认。
+- [x] Sequel Ace / Sequel Pro 收藏夹 plist 导入导出。
+- [~] Vault 连接表单和动态凭据辅助代码已存在，OIDC 浏览器回调未完成。
+- [ ] 收藏夹拖拽排序、去重提示及系统钥匙串集成。保存的密码当前写入本地 `credentials.json`。
+- [ ] Keep-alive、断线检测、自动重连，以及完整的 SSH Askpass 和主机指纹确认流程。
 
-## B. 主窗口 / 会话（SPDatabaseDocument / TabManager）
+## B. 主窗口与会话
 
-- [x] 多窗口「New Connection Window」
-- [x] 多标签「New Connection Tab / Duplicate」
-- [x] 标题栏按收藏夹颜色着色
-- [x] 数据库选择器（Go to Database）— 侧栏库列表切换
-- [~] 表列表：表/视图/过程/函数、过滤、置顶、类型图标 — 过滤与类型图标已有，缺置顶
-- [ ] 表历史前进/后退
-- [ ] `.spf` / `.spfs` 会话保存打开
-- [~] 状态栏（行数、耗时、连接信息）
-- [x] 工具栏切换六视图
-- [x] 单窗口单会话基础侧栏 + 视图标签
+- [x] 多窗口、多标签，以及复制已连接标签。复制使用新的数据库连接。
+- [x] Windows 上可左右拖动排序、跨窗口移动连接标签，或将多标签窗口中的标签拖出成为独立窗口。迁移保留原连接和工作区。
+- [x] 数据库选择器、连接颜色标记，以及结构、内容、关系、触发器、表信息和查询视图。
+- [x] 侧栏按对象类型分组，可搜索和置顶表，并提供对象右键菜单。
+- [~] 工作区和查询结果显示连接、行数、耗时等状态，覆盖范围随视图而异。
+- [ ] 表历史前进与后退，完整的 `.spf` / `.spfs` 会话文件打开、保存和恢复。
 
-## C. Structure（SPTableStructure / Indexes）
+## C. 表结构与索引
 
-- [x] 字段表格：Field/Type/Length/Unsigned/Zerofill/Binary/Null/Key/Default/Extra/Encoding/Collation/Comment — 只读网格
-- [ ] 字段增删改、重排
-- [ ] 自增规则
-- [~] 索引管理面板（IndexesView）— 只读列表
-- [ ] 表引擎/字符集/自增值选项
-- [ ] 校验与 DDL 预览
+- [x] 浏览列定义、默认值、可空性、键、额外属性及注释。
+- [x] 通过方言感知的表单新增、编辑和删除列；支持新增和删除索引。
+- [~] 新建表和编辑字段时提供方言适用选项，包括 MySQL 系的表引擎、字符集和排序规则。自增等属性随类型和方言而定。
+- [ ] 列拖拽重排、通用索引编辑与应用变更前的独立 DDL 预览流程。
 
-## D. Content（SPTableContent）
+## D. 表内容
 
-- [~] 分页浏览 + 每页行数偏好 — Prev/Next 分页已有，偏好设置未做
-- [ ] 虚拟滚动大表
-- [x] 列排序 — 点击表头 ASC/DESC
-- [~] 规则过滤器（AND/OR 嵌套）+ 过滤器收藏 — 已有原始 WHERE 过滤条，缺可视化规则编辑器
-- [ ] 单元格右键快速过滤
-- [~] 内联编辑、新增/复制/删除行 — 点选单元格编辑 / 增删行已接（需主键）；复制行未做
-- [ ] 字段编辑器：文本/JSON/BLOB hex/图片/几何/PHP 序列化
-- [ ] 外键跳转
-- [ ] 复制 CSV/SQL/TSV、Copy with Column Names、INSERT（含/不含 auto_inc）
-- [ ] Insert NULL、Edit All Fields in Pop-up Sheet
-- [ ] Display Binary Data as Hex
-- [x] 只读网格展示首屏行
+- [x] 分页浏览、切换每页行数、列排序及虚拟化数据网格。
+- [x] 按列条件筛选，或输入自定义 `WHERE`。
+- [~] 支持新增行、单元格编辑、多选删除及复制 SQL。修改和删除依赖可用的行标识；复制整行和完整的剪贴板格式仍待补充。
+- [ ] 可视化的嵌套 AND/OR 过滤器、过滤器收藏、单元格右键快捷筛选和外键跳转。
+- [ ] 专用 JSON、BLOB/十六进制、图片或几何字段编辑器，以及弹窗批量编辑整行。
 
-## E. Relations / Triggers / Table Info
+## E. 关系、触发器与表信息
 
-- [~] 外键列表、新增、删除、ON UPDATE/DELETE — 只读列表
-- [~] 触发器增删改（时机/事件/语句）— 只读列表
-- [~] Table Info：行数/大小/引擎/CREATE SQL/注释编辑 — 只读展示
+- [x] 浏览外键及其更新和删除规则，并按方言新增或删除外键。
+- [~] 浏览触发器定义并新增或删除触发器；现有触发器的完整编辑流程待补。
+- [x] 浏览数据库返回的表信息和创建语句，在支持的方言上编辑表注释。
 
-## F. Custom Query（SPCustomQuery / SPTextView）
+## F. SQL 查询
 
-- [ ] SQL 编辑器：语法高亮、括号匹配、缩进、主题（.spTheme）
-- [ ] 自动补全（库/表/字段/关键字）
-- [ ] 执行当前/选中/全部语句、取消（KILL QUERY）
-- [~] 多结果集、结果可编辑（单表）— 多语句已执行并展示末个结果集
-- [x] EXPLAIN
-- [~] 查询历史、查询收藏 — 历史侧栏已接；收藏未做
-- [ ] 错误定位、执行进度
-- [~] 简易输入框 + 单结果网格
+- [x] SQL 语法高亮、库表字段和关键字补全、格式化，以及 `EXPLAIN`。
+- [x] 执行光标所在语句、选中内容或整个编辑器，并切换多语句查询返回的结果集。
+- [x] 查询历史和查询收藏。SQL 草稿按连接保存，重新打开对应连接后可恢复。
+- [~] 可编辑和删除符合条件的单表查询结果行；需要足够的列和行标识，连接查询等复杂结果受到限制。
+- [~] 显示执行状态、耗时和错误消息。编辑器内的查询取消、精确错误定位及 `.spTheme` 导入待补。
 
-## G. 数据库 / 表操作
+## G. 数据库与表操作
 
-- [ ] 新建/重命名/复制/删除数据库
-- [ ] 表：复制/重命名/清空/删除/打开新标签或窗口
-- [ ] Analyze / Check / Optimize / Repair / Flush / Checksum
-- [ ] Copy Create Table Syntax / Show Create Table Syntax
-- [ ] 新建视图/存储过程/函数并编辑
-- [ ] Refresh Databases / Tables
-- [ ] Open Database in New Tab
+- [x] 新建、删除和切换数据库，以及刷新库和对象列表。适用操作取决于驱动。
+- [x] 新建、复制、重命名、清空和删除表，以及查看或复制建表语句。
+- [x] 从表的右键菜单在新窗口中打开，并提供复制表名和导出入口。
+- [~] 表信息提供 Analyze、Check 和 Optimize 入口，执行结果取决于服务端支持。
+- [ ] 数据库重命名和复制、完整的 Repair / Flush / Checksum 工具及视图、存储过程和函数的图形化创建与编辑。
 
 ## H. 服务器工具
 
-- [ ] Process List（自动刷新、KILL）
-- [ ] Server Variables
-- [ ] User Accounts（用户/主机/权限/资源限制）
-- [ ] Console（全部 SQL 日志、过滤、清空、保存）
-- [ ] Navigator（全库表字段树）
-- [ ] Encoding 切换、Flush Privileges、Shutdown Server
+- [x] 在支持的服务端查看进程、手动刷新、取消选中进程的查询或终止其连接，并查看和筛选服务器变量。
+- [~] 用户和权限信息可查看；创建账号、修改授权和资源限制仍待补。
+- [~] SQL 控制台可查看、过滤、复制和清空日志；导出到文件待补。
+- [ ] 独立的全库表字段 Navigator、进程自动刷新、编码切换及服务端管理命令界面。
 
-## I. 导入 / 导出
+## I. 导入与导出
 
-- [ ] Export：SQL/CSV/XML/HTML/PDF/Dot
-- [ ] 范围：整库/选中表/查询结果/过滤内容
-- [ ] 文件名 token、编码、gzip/bzip2
-- [ ] Import SQL 流式、CSV 字段映射（INSERT/REPLACE/UPDATE）
-- [ ] Import from Clipboard
-- [ ] 进度与取消
+- [x] 桌面端支持 SQL、CSV、JSON、XML 和 HTML 导出；命令行另支持 DOT。
+- [x] 导出当前页、查询结果或选中表。可按当前筛选和排序导出选中表，文件对话框支持选择路径，导出过程会显示进度。
+- [~] 支持读取 SQL 文件并按语句执行，完成后显示结果。流式 SQL 导入、CSV 字段映射和从剪贴板导入待补。
+- [ ] 整库导出、PDF 导出、文件名模板、桌面端压缩和编码选项，以及导入导出取消。
 
 ## J. 扩展与集成
 
-- [ ] Bundle 系统（17 个默认包 + 编辑器）
-- [ ] MCP Server（19 tools，只读开关）
-- [ ] MySQL Help / Online Help / FAQ
-- [ ] Print（HTML 模板）
-- [ ] 检查更新
-- [~] 本地化 — 已支持英文与简体中文（默认跟随系统语言，可在应用内即时切换并写入 settings.toml）；其余语言待补
+- [~] 工作区包含 `.saBundle` 运行器；完整的桌面 Bundle 管理、编辑器及默认包待补。
+- [x] 可用 `ace mcp` 启动本地 MCP HTTP 服务，服务实现了工具注册和只读限制。可用工具取决于服务配置。
+- [x] 设置页支持检查和安装已验签的应用更新；`ace update-check` 可报告包括预发行版在内的可用更新。
+- [x] 简体中文和英文界面，可跟随系统语言或在应用内选择并保存。
+- [ ] 完整的内置 MySQL 帮助及 HTML 打印模板。
 
-## K. 偏好设置
+## K. 设置
 
-- [ ] General / Tables / Editor / Files / Network / Notifications / MCP
-- [ ] 快捷键自定义、明暗外观
+- [x] 设置页包含主题、语言、自动检查更新、更新状态、版本号及关于信息。主题可选跟随系统、浅色或深色。
+- [ ] 完整的表格、编辑器、文件、网络、通知和 MCP 设置页，以及自定义快捷键。
 
-## L. 多数据库（计划扩展，Sequel Ace 本身仅 MySQL/MariaDB）
+## L. 数据库支持
 
-- [ ] PostgreSQL 驱动与方言能力开关
-- [ ] SQLite 驱动与方言能力开关
-
----
-
-### 当前冲刺顺序
-
-1. ~~A 连接窗口完整字段与收藏夹树~~（表单五类型齐；收藏夹拖拽/确认/plist 待补）  
-2. B 主窗口：库选择器、多窗口/多标签已齐；置顶、状态栏细化仍待补  
-3. C Structure：可编辑字段/索引 + DDL 预览  
-4. D Content：排序/过滤/内联编辑  
-5. F Query 编辑器升级  
-6. 其余按清单推进，每完成一项勾选并对照验收
+- [x] MySQL 和 MariaDB 驱动。
+- [x] PostgreSQL 及 KingbaseES 的 PostgreSQL 兼容模式，支持各自的连接类型和目录查询。
+- [x] SQLite 本地文件数据库及示例库。
+- [~] 各驱动分别实现可用的元数据、DDL 和服务器操作，功能覆盖范围随数据库而异。

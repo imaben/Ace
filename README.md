@@ -7,71 +7,37 @@ Ace is a cross-platform desktop database client for **MySQL**, **MariaDB**,
 [Sequel Ace](https://github.com/Sequel-Ace/Sequel-Ace), with a native GUI
 built on [GPUI Kit](https://crates.io/crates/gpui-kit) 0.10.0.
 
-The current tree version is **0.1.0-preview**. Ace is early-stage software: useful
-features already exist, but many Sequel Ace workflows are still incomplete.
+The current source version is **0.1.0**.
 
-## Project status
+## Download
 
-- Preview installers will be published as a GitHub pre-release tagged `v0.1.0-preview`.
-  Until that release is published, the supported way to try Ace is to build
-  it from source.
-- This README does not include screenshots (none are kept in the repo today).
-- `FEATURES.md` and `ARCHITECTURE.md` are working notes for development.
-  They can lag behind the code; treat the source and this README as the
-  description of what is actually present.
+Open [GitHub Releases](https://github.com/imaben/Ace/releases), expand **Assets** on a published release, and choose the package for your platform.
+
+| Platform | Package |
+|----------|---------|
+| Windows x64 | NSIS `.exe` installer or portable `.zip` |
+| macOS Apple Silicon | `.dmg` |
+| Linux x86-64 | `.AppImage` |
+
+Windows and macOS may show a system security prompt on first launch. The release workflow uses minisign signatures for in-app update verification.
 
 ## Features
 
-What you can do in the current tree:
-
-- Desktop GUI (default) plus a CLI for queries, exports, an interactive
-  shell, and a local MCP server.
-- Saved connection favorites, including import/export of Sequel Ace / Sequel
-  Pro favorites plists.
-- Connection methods: TCP/IP, socket, SSH tunnel, AWS RDS IAM, and Vault
-  (the Vault OIDC browser-callback flow is still a stub).
-- SSL/TLS options, including CA and client certificates, plus a request for
-  the server RSA public key when using `caching_sha2_password` without SSL.
-- Browse structure, content, relations, triggers, and table info; run custom
-  SQL with highlighting and completion helpers.
-- A bundled demo SQLite database (`demo/demo.db`) so you can open the app
-  without a server.
-- CLI export of query results as SQL, CSV, XML, HTML, DOT, or JSON.
-- English and Simplified Chinese UI. The default follows the OS locale (`zh*` starts in Chinese); switch any time from Settings, the tab-bar language button, or the View menu. The choice is stored as `general.language` in `settings.toml`.
-- Settings shows the app version, theme, language, About, and update status.
-  When a published GitHub Release is available, Ace can check, download, and
-  verify a signed installer, then install and restart after you confirm in Settings.
-- `ace update-check` reports whether a newer GitHub Release (including
-  pre-releases) is available. It does not install anything; the desktop app
-  performs verified updates.
+- **Connections.** Save, group, search, and import or export connection favorites in Sequel Ace / Sequel Pro plist format. Connection options include TCP/IP, sockets, SSH tunnels, AWS RDS IAM, and TLS with CA and client certificates, depending on the engine.
+- **Windows and tabs.** Open multiple windows and connection tabs, and duplicate connected tabs. On Windows, drag to reorder tabs, move them between Ace windows, or pull a tab out into a new window. Moving a tab preserves its live connection and workspace.
+- **Browse and edit data.** Pin objects in the sidebar, page through rows, sort by column, filter by column or custom `WHERE`, and edit supported rows. The structure views expose engine-specific actions for columns, indexes, foreign keys, triggers, and table comments.
+- **Run SQL.** Execute the current statement, selection, or entire editor. Use syntax highlighting, schema-aware completion, formatting, and `EXPLAIN`. Switch between result sets, revisit history and favorites, and restore SQL drafts per connection.
+- **Import and export.** Import SQL files and export query results, the displayed page, or a selected table. Full-table export can apply the current filter and sort order. The desktop dialog supports SQL, CSV, JSON, XML, and HTML. The CLI also exports DOT, offers an interactive shell, and can start a local MCP server.
+- **Settings and updates.** Choose a theme and language or follow system settings. The desktop app can check for updates and verify downloadable packages before you confirm installation. The CLI command `ace update-check` reports available updates, including pre-releases.
+- **Try it locally.** The source tree includes a SQLite demo database at `demo/demo.db`.
 
 ## Known limitations
 
-- Many Sequel Ace features are not done yet (multi-window sessions, visual
-  filter builders, the remaining preference panes, user/process management, a
-  complete bundle system, and others). See `FEATURES.md` for the living checklist.
-- Saved passwords go to a local `credentials.json` file, not the OS
-  keychain / credential manager.
-- Vault OIDC login is not fully implemented.
-- Keep-alive, disconnect detection, and automatic reconnect are not
-  implemented.
-- Import / export coverage in the GUI is narrower than the CLI helpers.
-- The SQL editor is still a work in progress compared with Sequel Ace.
+- Saved passwords are stored in the local `credentials.json` file. OS keychain integration and the Vault OIDC browser flow are pending.
+- Keep-alive, disconnect detection, and automatic reconnect are pending.
+- Row editing depends on the database engine and available row identifiers. Visual filter building, CSV column mapping, and full session-file compatibility are incomplete.
 
-## Platform support
-
-Ace is written to build on Windows, macOS, and Linux. That is not the same
-as a published, tested product on every platform.
-
-| Platform | What has been verified | What is not claimed |
-|----------|------------------------|---------------------|
-| Windows (x64, MSVC) | Local development and compilation of this tree | No published installer, portable ZIP, or Microsoft Store package |
-| macOS | GitHub Actions compiles on `macos-latest`; `packaging/build-macos-app.sh` can build an `.app` / optional DMG | No published `.dmg`, Homebrew cask, or signed distribution |
-| Linux | GitHub Actions compiles on `ubuntu-latest` after installing the GPUI system libraries listed in CI | No published AppImage, `.deb`, Flathub, or distro package |
-
-CI currently builds and tests on `windows-latest`, `macos-latest`, and
-`ubuntu-latest`. A green compile in CI is not a substitute for a packaged
-release.
+See the [feature checklist](FEATURES.md) for implementation details and remaining gaps.
 
 ## Build from source
 
@@ -113,9 +79,8 @@ cargo run -p ace-app -- connect 'sqlite://demo/demo.db'
 
 Release-profile builds are available with `cargo build -p ace-app --release`.
 On macOS, `packaging/build-macos-app.sh` wraps a release binary in
-`Ace.app`. The `packaging/packager.toml` file sketches Windows NSIS and
-Linux AppImage packaging. A tag-triggered release workflow builds Draft
-GitHub Release assets; a maintainer publishes them manually.
+`Ace.app`. `packaging/packager.toml` configures Windows NSIS and Linux AppImage packaging. A tag-triggered release workflow builds Draft
+GitHub Release assets for maintainers to review and publish.
 
 ## Configuration, data, and uninstall
 
@@ -123,10 +88,11 @@ Ace stores settings and local data under the bundle identifier `com.ace.app`:
 
 | File | Typical Windows location | Typical macOS location | Typical Linux location |
 |------|--------------------------|------------------------|------------------------|
-| `settings.toml` | `%APPDATA%\com.ace.app\settings.toml` | `~/Library/Application Support/com.ace.app/settings.toml` | `~/.config/com.ace.app/settings.toml` |
-| `favorites.json` | `%APPDATA%\com.ace.app\favorites.json` | `~/Library/Application Support/com.ace.app/favorites.json` | `~/.local/share/com.ace.app/favorites.json` |
-| `credentials.json` | `%APPDATA%\com.ace.app\credentials.json` | `~/Library/Application Support/com.ace.app/credentials.json` | `~/.local/share/com.ace.app/credentials.json` |
-| `history.sqlite3` | `%APPDATA%\com.ace.app\history.sqlite3` | `~/Library/Application Support/com.ace.app/history.sqlite3` | `~/.local/share/com.ace.app/history.sqlite3` |
+| `settings.toml` | `%APPDATA%\com.ace.app\config\settings.toml` | `~/Library/Application Support/com.ace.app/settings.toml` | `~/.config/com.ace.app/settings.toml` |
+| `favorites.json` | `%APPDATA%\com.ace.app\data\favorites.json` | `~/Library/Application Support/com.ace.app/favorites.json` | `~/.local/share/com.ace.app/favorites.json` |
+| `credentials.json` | `%APPDATA%\com.ace.app\data\credentials.json` | `~/Library/Application Support/com.ace.app/credentials.json` | `~/.local/share/com.ace.app/credentials.json` |
+| `history.sqlite3` | `%APPDATA%\com.ace.app\data\history.sqlite3` | `~/Library/Application Support/com.ace.app/history.sqlite3` | `~/.local/share/com.ace.app/history.sqlite3` |
+| `query_drafts.json` | `%APPDATA%\com.ace.app\data\query_drafts.json` | `~/Library/Application Support/com.ace.app/query_drafts.json` | `~/.local/share/com.ace.app/query_drafts.json` |
 
 If the platform directories cannot be resolved, Ace falls back to a local
 `.ace/` directory. Local development data previously stored under
@@ -134,9 +100,8 @@ If the platform directories cannot be resolved, Ace falls back to a local
 
 To uninstall a source build, delete the `ace` / `ace.exe` binary (and
 `Ace.app` on macOS if you used the packaging script). Then delete the
-directories above if you also want to remove favorites, passwords, and
-query history. A Windows installer ships its own uninstaller; source builds and portable
-archives do not. The app does not delete these data files by itself.
+directories above if you also want to remove favorites, passwords, query
+history, and SQL drafts. The Windows installer includes an uninstaller.
 
 Treat `credentials.json` as sensitive. It is a local JSON password store.
 
@@ -156,6 +121,7 @@ Treat `credentials.json` as sensitive. It is a local JSON password store.
 | `ace-mcp` | Local MCP HTTP server |
 | `ace-store` | Settings, favorites, credentials, query history |
 | `ace-ui` | GPUI desktop UI |
+| `ace-update` | Release discovery, signature verification, and update installation |
 | `ace-app` | Application binary (`ace`) |
 
 ## Contributing
