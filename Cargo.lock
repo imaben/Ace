@@ -84,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "ace-app"
-version = "0.1.0-preview"
+version = "0.1.0"
 dependencies = [
  "ace-core",
  "ace-driver",
@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "ace-bundle"
-version = "0.1.0-preview"
+version = "0.1.0"
 dependencies = [
  "ace-core",
  "plist",
@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "ace-core"
-version = "0.1.0-preview"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "indexmap",
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "ace-driver"
-version = "0.1.0-preview"
+version = "0.1.0"
 dependencies = [
  "ace-core",
  "async-trait",
@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "ace-io"
-version = "0.1.0-preview"
+version = "0.1.0"
 dependencies = [
  "ace-core",
  "ace-driver",
@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "ace-mcp"
-version = "0.1.0-preview"
+version = "0.1.0"
 dependencies = [
  "ace-core",
  "ace-driver",
@@ -184,7 +184,7 @@ dependencies = [
 
 [[package]]
 name = "ace-mysql"
-version = "0.1.0-preview"
+version = "0.1.0"
 dependencies = [
  "ace-core",
  "ace-driver",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "ace-net"
-version = "0.1.0-preview"
+version = "0.1.0"
 dependencies = [
  "ace-core",
  "base64 0.22.1",
@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "ace-postgres"
-version = "0.1.0-preview"
+version = "0.1.0"
 dependencies = [
  "ace-core",
  "ace-driver",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "ace-sql"
-version = "0.1.0-preview"
+version = "0.1.0"
 dependencies = [
  "ace-core",
  "ace-driver",
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "ace-sqlite"
-version = "0.1.0-preview"
+version = "0.1.0"
 dependencies = [
  "ace-core",
  "ace-driver",
@@ -260,7 +260,7 @@ dependencies = [
 
 [[package]]
 name = "ace-store"
-version = "0.1.0-preview"
+version = "0.1.0"
 dependencies = [
  "ace-core",
  "chrono",
@@ -276,7 +276,7 @@ dependencies = [
 
 [[package]]
 name = "ace-ui"
-version = "0.1.0-preview"
+version = "0.1.0"
 dependencies = [
  "ace-core",
  "ace-driver",
@@ -308,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "ace-update"
-version = "0.1.0-preview"
+version = "0.1.0"
 dependencies = [
  "ace-core",
  "ace-store",
