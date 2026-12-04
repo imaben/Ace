@@ -197,6 +197,13 @@ jobs:
       - name: Package AppImage
         run: |
           cargo install cargo-packager --locked --version 0.11.7
+          # Preseed the packager cache so its copy of AppRun has all execute bits.
+          apprun="AppRun-$(uname -m)"
+          tools_dir="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage"
+          curl -fsSL --retry 3 "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/$apprun" \
+            -o "$RUNNER_TEMP/$apprun"
+          install -Dm 0755 "$RUNNER_TEMP/$apprun" "$tools_dir/$apprun"
+          umask 022
           cargo packager --release --config packaging/packager.toml --formats appimage
           mkdir -p artifacts
           shopt -s nullglob
