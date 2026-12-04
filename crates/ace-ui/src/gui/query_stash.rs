@@ -21,7 +21,7 @@ pub(crate) fn register_instance(entity: WeakEntity<AceApp>) {
     instances.push(entity);
 }
 
-fn registered_instances() -> Vec<WeakEntity<AceApp>> {
+pub(crate) fn registered_instances() -> Vec<WeakEntity<AceApp>> {
     let mut instances = INSTANCES.lock();
     instances.retain(|weak| weak.upgrade().is_some());
     instances.clone()

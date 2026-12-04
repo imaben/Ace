@@ -24,6 +24,7 @@ ace-postgres = { workspace = true }
 ace-sql = { workspace = true }
 ace-sqlite = { workspace = true }
 ace-store = { workspace = true }
+ace-update = { workspace = true }
 ace-ui = { workspace = true }
 anyhow = { workspace = true }
 clap = { version = "4", features = ["derive"] }

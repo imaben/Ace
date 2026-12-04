@@ -7,12 +7,12 @@ Ace 是面向 **MySQL**、**MariaDB**、**PostgreSQL**、**人大金仓 Kingbase
 [Sequel Ace](https://github.com/Sequel-Ace/Sequel-Ace) 独立实现，图形界面基于
 [GPUI Kit](https://crates.io/crates/gpui-kit) 0.10.0。
 
-当前仓库版本为 **0.1.0**。项目仍处于早期阶段：已经能完成一部分工作，但许多
+当前仓库版本为 **0.1.0-preview**。项目仍处于早期阶段：已经能完成一部分工作，但许多
 Sequel Ace 工作流尚未齐备。
 
 ## 项目状态
 
-- 本仓库目前 **没有** GitHub Release、安装包或包管理器配方。试用方式是从源码构建。
+- Preview 安装包将以 GitHub pre-release 发布，标签为 `v0.1.0-preview`。在该版本发布前，试用方式仍是从源码构建。
 - 仓库里还没有官方截图，因此本说明也不放置截图。
 - `FEATURES.md` 和 `ARCHITECTURE.md` 是开发备忘，可能落后于代码。请以源码和本说明为准。
 
@@ -29,12 +29,13 @@ Sequel Ace 工作流尚未齐备。
 - 浏览结构、内容、关系、触发器和表信息；自定义 SQL 带有高亮和补全辅助。
 - 附带演示用 SQLite 数据库 `demo/demo.db`，无需服务器也能打开应用。
 - 命令行可将查询结果导出为 SQL、CSV、XML、HTML、DOT 或 JSON。
-- 界面支持英文和简体中文。默认跟随系统语言（`zh*` 环境使用中文）；可随时通过标签栏的语言按钮或“查看”菜单切换，选择会写入 `settings.toml` 的 `general.language`。
-- `ace update-check` 会查询 GitHub 上最新 Release 的标签，但 **不会** 下载或安装更新；目前也还没有可供检查的正式 Release。
+- 界面支持英文和简体中文。默认跟随系统语言（`zh*` 环境使用中文）；可随时在设置页、标签栏语言按钮或“查看”菜单中切换，选择会写入 `settings.toml` 的 `general.language`。
+- 设置页可查看版本号、主题、语言、About 和更新状态。发布 GitHub Release 后，应用可以检查、下载并用签名校验安装包，经你在设置页确认后再安装并重启。
+- `ace update-check` 会报告是否有更新的 GitHub Release（含 pre-release）。它本身不安装；桌面应用负责完成校验后的更新。
 
 ## 已知限制
 
-- 许多 Sequel Ace 功能尚未完成（多窗口会话、可视化过滤器、完整偏好设置、
+- 许多 Sequel Ace 功能尚未完成（多窗口会话、可视化过滤器、其余偏好设置分项、
   用户/进程管理、完整 Bundle 系统等）。详细清单见 `FEATURES.md`。
 - 保存的密码写入本地 `credentials.json`，并不使用系统钥匙串 / 凭据管理器。
 - Vault OIDC 登录尚未完整实现。
@@ -90,24 +91,25 @@ cargo run -p ace-app -- connect 'sqlite://demo/demo.db'
 
 可用 `cargo build -p ace-app --release` 做发布配置构建。在 macOS 上，
 `packaging/build-macos-app.sh` 会把 release 二进制打包成 `Ace.app`。
-`packaging/packager.toml` 里有 Windows NSIS 和 Linux AppImage/deb 的配置草稿，但 CI 目前不会发布这些产物。
+`packaging/packager.toml` 里有 Windows NSIS 和 Linux AppImage 的打包配置。推送 tag 后，发布工作流会生成 Draft GitHub Release 资产，再由维护者手动发布。
 
 ## 配置、数据与卸载
 
-Ace 使用 `directories` crate 的 `ProjectDirs::from("com", "Ace", "Ace")` 保存设置和本地数据：
+Ace 使用包标识符 `com.ace.app` 保存设置和本地数据：
 
 | 文件 | Windows 典型路径 | macOS 典型路径 | Linux 典型路径 |
 |------|------------------|----------------|----------------|
-| `settings.toml` | `%APPDATA%\Ace\Ace\settings.toml` | `~/Library/Application Support/com.Ace.Ace/settings.toml` | `~/.config/ace/settings.toml` |
-| `favorites.json` | `%APPDATA%\Ace\Ace\favorites.json` | `~/Library/Application Support/com.Ace.Ace/favorites.json` | `~/.local/share/ace/favorites.json` |
-| `credentials.json` | `%APPDATA%\Ace\Ace\credentials.json` | `~/Library/Application Support/com.Ace.Ace/credentials.json` | `~/.local/share/ace/credentials.json` |
-| `history.sqlite3` | `%APPDATA%\Ace\Ace\history.sqlite3` | `~/Library/Application Support/com.Ace.Ace/history.sqlite3` | `~/.local/share/ace/history.sqlite3` |
+| `settings.toml` | `%APPDATA%\com.ace.app\settings.toml` | `~/Library/Application Support/com.ace.app/settings.toml` | `~/.config/com.ace.app/settings.toml` |
+| `favorites.json` | `%APPDATA%\com.ace.app\favorites.json` | `~/Library/Application Support/com.ace.app/favorites.json` | `~/.local/share/com.ace.app/favorites.json` |
+| `credentials.json` | `%APPDATA%\com.ace.app\credentials.json` | `~/Library/Application Support/com.ace.app/credentials.json` | `~/.local/share/com.ace.app/credentials.json` |
+| `history.sqlite3` | `%APPDATA%\com.ace.app\history.sqlite3` | `~/Library/Application Support/com.ace.app/history.sqlite3` | `~/.local/share/com.ace.app/history.sqlite3` |
 
-如果无法解析平台目录，Ace 会回退到本地 `.ace/` 目录。
+如果无法解析平台目录，Ace 会回退到本地 `.ace/` 目录。此前本地开发数据若写在
+`com.Ace.Ace`（或 `%APPDATA%\Ace\Ace`）下，不会自动迁移。
 
 卸载源码构建时，删除 `ace` / `ace.exe` 即可（若使用过打包脚本，同时删除
 `Ace.app`）。如果也要清除收藏夹、密码和查询历史，请再删除上表中的目录。
-目前没有安装程序提供的卸载流程，应用本身也不会自动删除这些文件。
+Windows 安装包自带卸载程序；源码构建和便携版没有。应用本身也不会自动删除这些数据文件。
 
 请将 `credentials.json` 视为敏感文件，它是本地 JSON 密码存储。
 
@@ -140,7 +142,7 @@ Ace 使用 `directories` crate 的 `ProjectDirs::from("com", "Ace", "Ace")` 保�
 
 ## 许可证
 
-Ace 使用 [MIT License](LICENSE)。
+Ace 使用 [Apache License 2.0](LICENSE)。另见 [NOTICE](NOTICE) 文件。
 
 这是独立重写，与 Sequel Ace 没有隶属关系，也不是 Sequel Ace 源码仓库的 fork。
 Sequel Ace 是采用其自身许可证的独立项目。

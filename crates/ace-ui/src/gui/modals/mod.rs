@@ -6,9 +6,11 @@ mod group;
 mod io;
 mod query;
 mod server;
+mod settings;
 mod structure;
 
 use crate::gui::root::AceApp;
+use crate::gui::state::ModalState;
 use crate::gui::theme::Palette;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -16,9 +18,17 @@ use gpui_kit::component::{h_flex, v_flex, Icon, Sizable as _};
 use gpui_kit::*;
 
 impl AceApp {
-    pub(crate) fn render_modal_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let modal = self.modal.as_ref()?;
+    pub(crate) fn render_modal_overlay(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let p = Palette::for_app(cx);
+        if matches!(self.modal, Some(ModalState::Settings)) {
+            let card = self.render_settings_modal(window, p, cx);
+            return Some(modal_backdrop(card, cx));
+        }
+        let modal = self.modal.as_ref()?;
 
         let card: AnyElement = self
             .render_confirm_modals(modal, p, cx)
@@ -34,27 +44,29 @@ impl AceApp {
         // Occlude so wheel events cannot reach scrollers behind the overlay
         // (DataTable's ScrollableMask handles the wheel in the capture phase
         // and would otherwise scroll the main list instead of the dialog).
-        Some(
-            div()
-                .id("modal-backdrop")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .bg(rgba(0x00000066))
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(24.))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_modal(cx);
-                }))
-                .child(card)
-                .into_any_element(),
-        )
+        Some(modal_backdrop(card, cx))
     }
 }
 
-fn modal_shell(
+fn modal_backdrop(card: AnyElement, cx: &mut Context<AceApp>) -> AnyElement {
+    div()
+        .id("modal-backdrop")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .bg(rgba(0x00000066))
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(24.))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.close_modal(cx);
+        }))
+        .child(card)
+        .into_any_element()
+}
+
+pub(crate) fn modal_shell(
     title: impl Into<SharedString>,
     width: Pixels,
     p: Palette,
@@ -68,6 +80,7 @@ fn modal_shell(
         .w(width)
         .max_w_full()
         .rounded(px(10.))
+        .overflow_hidden()
         .bg(p.card_bg)
         .border_1()
         .border_color(p.border)

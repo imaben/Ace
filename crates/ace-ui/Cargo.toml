@@ -16,6 +16,7 @@ ace-postgres = { workspace = true }
 ace-sqlite = { workspace = true }
 ace-sql = { workspace = true }
 ace-store = { workspace = true }
+ace-update = { workspace = true }
 ace-io = { workspace = true }
 ace-net = { workspace = true }
 chrono = { workspace = true }

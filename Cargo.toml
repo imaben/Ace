@@ -12,15 +12,16 @@ members = [
     "crates/ace-bundle",
     "crates/ace-mcp",
     "crates/ace-store",
+    "crates/ace-update",
     "crates/ace-ui",
     "crates/ace-app",
 ]
 default-members = ["crates/ace-app"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.0-preview"
 edition = "2021"
-license = "MIT"
+license = "Apache-2.0"
 authors = ["Ace Contributors"]
 repository = "https://github.com/imaben/Ace"
 rust-version = "1.100"
@@ -36,6 +37,7 @@ ace-net = { path = "crates/ace-net" }
 ace-io = { path = "crates/ace-io" }
 ace-mcp = { path = "crates/ace-mcp" }
 ace-store = { path = "crates/ace-store" }
+ace-update = { path = "crates/ace-update" }
 ace-ui = { path = "crates/ace-ui" }
 
 anyhow = "1"
@@ -50,7 +52,9 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 futures = "0.3"
 indexmap = { version = "2", features = ["serde"] }
 plist = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+minisign-verify = "0.3"
+semver = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

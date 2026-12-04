@@ -7,14 +7,14 @@ Ace is a cross-platform desktop database client for **MySQL**, **MariaDB**,
 [Sequel Ace](https://github.com/Sequel-Ace/Sequel-Ace), with a native GUI
 built on [GPUI Kit](https://crates.io/crates/gpui-kit) 0.10.0.
 
-The current tree version is **0.1.0**. Ace is early-stage software: useful
+The current tree version is **0.1.0-preview**. Ace is early-stage software: useful
 features already exist, but many Sequel Ace workflows are still incomplete.
 
 ## Project status
 
-- There are **no GitHub Releases**, installers, or package-manager recipes
-  published from this repository yet. The supported way to try Ace is to
-  build it from source.
+- Preview installers will be published as a GitHub pre-release tagged `v0.1.0-preview`.
+  Until that release is published, the supported way to try Ace is to build
+  it from source.
 - This README does not include screenshots (none are kept in the repo today).
 - `FEATURES.md` and `ARCHITECTURE.md` are working notes for development.
   They can lag behind the code; treat the source and this README as the
@@ -37,15 +37,19 @@ What you can do in the current tree:
 - A bundled demo SQLite database (`demo/demo.db`) so you can open the app
   without a server.
 - CLI export of query results as SQL, CSV, XML, HTML, DOT, or JSON.
-- English and Simplified Chinese UI. The default follows the OS locale (`zh*` starts in Chinese); switch any time from the tab-bar language button or the View menu. The choice is stored as `general.language` in `settings.toml`.
-- `ace update-check` can query GitHub's latest release tag. It does **not**
-  download or install updates, and there is no release to check against yet.
+- English and Simplified Chinese UI. The default follows the OS locale (`zh*` starts in Chinese); switch any time from Settings, the tab-bar language button, or the View menu. The choice is stored as `general.language` in `settings.toml`.
+- Settings shows the app version, theme, language, About, and update status.
+  When a published GitHub Release is available, Ace can check, download, and
+  verify a signed installer, then install and restart after you confirm in Settings.
+- `ace update-check` reports whether a newer GitHub Release (including
+  pre-releases) is available. It does not install anything; the desktop app
+  performs verified updates.
 
 ## Known limitations
 
 - Many Sequel Ace features are not done yet (multi-window sessions, visual
-  filter builders, a full preferences UI, user/process management, a complete
-  bundle system, and others). See `FEATURES.md` for the living checklist.
+  filter builders, the remaining preference panes, user/process management, a
+  complete bundle system, and others). See `FEATURES.md` for the living checklist.
 - Saved passwords go to a local `credentials.json` file, not the OS
   keychain / credential manager.
 - Vault OIDC login is not fully implemented.
@@ -110,29 +114,29 @@ cargo run -p ace-app -- connect 'sqlite://demo/demo.db'
 Release-profile builds are available with `cargo build -p ace-app --release`.
 On macOS, `packaging/build-macos-app.sh` wraps a release binary in
 `Ace.app`. The `packaging/packager.toml` file sketches Windows NSIS and
-Linux AppImage/deb packaging, but those products are not shipped from CI
-today.
+Linux AppImage packaging. A tag-triggered release workflow builds Draft
+GitHub Release assets; a maintainer publishes them manually.
 
 ## Configuration, data, and uninstall
 
-Ace stores settings and local data with the `directories` crate,
-`ProjectDirs::from("com", "Ace", "Ace")`:
+Ace stores settings and local data under the bundle identifier `com.ace.app`:
 
 | File | Typical Windows location | Typical macOS location | Typical Linux location |
 |------|--------------------------|------------------------|------------------------|
-| `settings.toml` | `%APPDATA%\Ace\Ace\settings.toml` | `~/Library/Application Support/com.Ace.Ace/settings.toml` | `~/.config/ace/settings.toml` |
-| `favorites.json` | `%APPDATA%\Ace\Ace\favorites.json` | `~/Library/Application Support/com.Ace.Ace/favorites.json` | `~/.local/share/ace/favorites.json` |
-| `credentials.json` | `%APPDATA%\Ace\Ace\credentials.json` | `~/Library/Application Support/com.Ace.Ace/credentials.json` | `~/.local/share/ace/credentials.json` |
-| `history.sqlite3` | `%APPDATA%\Ace\Ace\history.sqlite3` | `~/Library/Application Support/com.Ace.Ace/history.sqlite3` | `~/.local/share/ace/history.sqlite3` |
+| `settings.toml` | `%APPDATA%\com.ace.app\settings.toml` | `~/Library/Application Support/com.ace.app/settings.toml` | `~/.config/com.ace.app/settings.toml` |
+| `favorites.json` | `%APPDATA%\com.ace.app\favorites.json` | `~/Library/Application Support/com.ace.app/favorites.json` | `~/.local/share/com.ace.app/favorites.json` |
+| `credentials.json` | `%APPDATA%\com.ace.app\credentials.json` | `~/Library/Application Support/com.ace.app/credentials.json` | `~/.local/share/com.ace.app/credentials.json` |
+| `history.sqlite3` | `%APPDATA%\com.ace.app\history.sqlite3` | `~/Library/Application Support/com.ace.app/history.sqlite3` | `~/.local/share/com.ace.app/history.sqlite3` |
 
 If the platform directories cannot be resolved, Ace falls back to a local
-`.ace/` directory.
+`.ace/` directory. Local development data previously stored under
+`com.Ace.Ace` (or `%APPDATA%\Ace\Ace`) is not migrated automatically.
 
 To uninstall a source build, delete the `ace` / `ace.exe` binary (and
 `Ace.app` on macOS if you used the packaging script). Then delete the
 directories above if you also want to remove favorites, passwords, and
-query history. There is no installer-driven uninstaller yet, and the app
-does not delete these files by itself.
+query history. A Windows installer ships its own uninstaller; source builds and portable
+archives do not. The app does not delete these data files by itself.
 
 Treat `credentials.json` as sensitive. It is a local JSON password store.
 
@@ -167,7 +171,8 @@ Do not attach real connection secrets to public issues.
 
 ## License
 
-Ace is licensed under the [MIT License](LICENSE).
+Ace is licensed under the [Apache License 2.0](LICENSE).
+See also the [NOTICE](NOTICE) file.
 
 This is an independent remake. It is not affiliated with Sequel Ace, and it
 is not a fork of the Sequel Ace source tree. Sequel Ace itself is a separate

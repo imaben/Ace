@@ -7,3 +7,6 @@
 *.log
 dist/
 .ace/
+*.key
+*.minisign.key
+minisign.key

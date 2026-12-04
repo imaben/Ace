@@ -33,6 +33,9 @@ fn attach_parent_console_if_cli() {
     about = "Ace — cross-platform Sequel Ace remake (GPUI)"
 )]
 struct Cli {
+    /// Internal flag passed after a successful in-app update.
+    #[arg(long = "updated", hide = true)]
+    _updated: bool,
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -122,16 +125,12 @@ fn main() {
         }
         Commands::UpdateCheck => {
             let rt = tokio::runtime::Runtime::new().unwrap();
+            let current = update::current_version();
             match rt.block_on(update::check_latest_version()) {
                 Ok(Some(latest)) => {
-                    let current = update::current_version();
-                    if latest != current {
-                        println!("update available: {latest} (current {current})");
-                    } else {
-                        println!("up to date ({current})");
-                    }
+                    println!("update available: {latest} (current {current})");
                 }
-                Ok(None) => println!("no release info"),
+                Ok(None) => println!("up to date ({current})"),
                 Err(e) => println!("update check failed: {e}"),
             }
         }

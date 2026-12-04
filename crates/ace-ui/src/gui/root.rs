@@ -3,7 +3,7 @@
 
 use crate::gui::data_grid::AceGridDelegate;
 use crate::gui::ddl_form::{selected_index, SelectOption};
-use crate::gui::runtime::{demo_connection, tokio_rt};
+use crate::gui::runtime::tokio_rt;
 use crate::gui::shortcuts::{mod_binding, mod_shortcut};
 use crate::gui::state::{ConnectionDraft, ConnectionFormInputs, ModalState, WorkspaceTab};
 use crate::gui::theme::{apply_theme, Palette};
@@ -57,6 +57,8 @@ actions!(
         SetLanguageEnglish,
         SetLanguageChinese,
         ToggleLanguage,
+        OpenSettings,
+        OpenAbout,
     ]
 );
 
@@ -350,11 +352,36 @@ pub(crate) fn apply_locale(locale: Locale, cx: &mut App) {
     }
 }
 
+fn open_settings_on_windows(cx: &mut App) {
+    // gpui-kit::open_window wraps AceApp in `Root`, so downcasting
+    // window handles to AceApp always fails and would open a new window.
+    let instances = crate::gui::query_stash::registered_instances();
+    if instances.is_empty() {
+        open_main_window(cx);
+    }
+    for weak in crate::gui::query_stash::registered_instances()
+        .into_iter()
+        .rev()
+    {
+        if weak
+            .update(cx, |app, cx| {
+                app.open_settings(cx);
+            })
+            .is_ok()
+        {
+            break;
+        }
+    }
+}
+
 pub(crate) fn install_menus(cx: &mut App) {
     cx.set_menus(vec![
         Menu {
             name: t(Msg::MenuAce),
             items: vec![
+                MenuItem::action(t_str(Msg::MenuSettings), OpenSettings),
+                MenuItem::action(t_str(Msg::MenuAbout), OpenAbout),
+                MenuItem::separator(),
                 MenuItem::os_submenu(t_str(Msg::MenuServices), SystemMenuType::Services),
                 MenuItem::separator(),
                 MenuItem::action(t_str(Msg::QuitAce), Quit),
@@ -505,11 +532,41 @@ pub(crate) fn create_draft(
     }
 }
 
+
+fn is_bundled_demo_connection(info: &ConnectionInfo) -> bool {
+    if info.engine != EngineKind::Sqlite {
+        return false;
+    }
+    let Some(database) = info.database.as_deref() else {
+        return false;
+    };
+    let normalized = database.replace('\\', "/");
+    normalized == "demo/demo.db" || normalized.ends_with("/demo/demo.db")
+}
+
+fn strip_bundled_demo_favorites(tree: &mut FavoritesTree) -> bool {
+    fn strip(nodes: &mut Vec<FavoriteNode>) -> bool {
+        let before = nodes.len();
+        nodes.retain(|node| match node {
+            FavoriteNode::Connection { info } => !is_bundled_demo_connection(info),
+            FavoriteNode::Group { .. } => true,
+        });
+        let mut changed = nodes.len() != before;
+        for node in nodes.iter_mut() {
+            if let FavoriteNode::Group { children, .. } = node {
+                changed |= strip(children);
+            }
+        }
+        changed
+    }
+    strip(&mut tree.roots)
+}
+
 impl AceApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let dark_mode = matches!(
-            window.appearance(),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        let dark_mode = crate::gui::settings_actions::dark_for_mode(
+            crate::gui::settings_actions::load_theme_mode(),
+            window,
         );
         apply_theme(dark_mode, Some(window), cx);
 
@@ -522,9 +579,10 @@ impl AceApp {
             let mut grp = FavoriteNode::group(t_str(Msg::Favorites));
             if let FavoriteNode::Group { children, .. } = &mut grp {
                 children.push(FavoriteNode::connection(local_mysql));
-                children.push(FavoriteNode::connection(demo_connection()));
             }
             favorites.add_root(grp);
+            let _ = save_favorites(&favorites);
+        } else if strip_bundled_demo_favorites(&mut favorites) {
             let _ = save_favorites(&favorites);
         }
 
@@ -582,9 +640,12 @@ impl AceApp {
     // ─── Theme & Window Tabs ────────────────────────────────────────────────
 
     pub(crate) fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dark_mode = !cx.theme().is_dark();
-        apply_theme(self.dark_mode, Some(window), cx);
-        cx.notify();
+        let mode = if cx.theme().is_dark() {
+            ace_core::ThemeMode::Light
+        } else {
+            ace_core::ThemeMode::Dark
+        };
+        self.apply_theme_mode(mode, window, cx);
     }
 
     pub(crate) fn refresh_localized_ui(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -670,7 +731,7 @@ impl AceApp {
 }
 
 impl Render for AceApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_app(cx);
         let is_connected = self.active_tab().session.is_some();
 
@@ -686,7 +747,7 @@ impl Render for AceApp {
                 .child(self.render_connection_screen(cx))
                 .into_any_element()
         };
-        let modal = self.render_modal_overlay(cx);
+        let modal = self.render_modal_overlay(window, cx);
 
         v_flex()
             .id("ace-root")
@@ -776,6 +837,12 @@ impl Render for AceApp {
                     _ => this.select_all_query_result_rows(window, cx),
                 }
             }))
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+                this.open_settings(cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenAbout, _, cx| {
+                this.open_settings(cx);
+            }))
             .child(tab_bar)
             .child(body)
             .when_some(modal, |el, m| el.child(m))
@@ -823,6 +890,7 @@ gpui_kit::assets::icon_assets!(
         RefreshCw,
         RotateCcw,
         Search,
+        Settings,
         Server,
         SlidersHorizontal,
         Sparkles,
@@ -916,6 +984,7 @@ fn open_window_with(
     if let Err(err) = open_window(opts, cx, |window, cx| {
         let view = cx.new(|cx| AceApp::new(window, cx));
         crate::gui::query_stash::register_instance(view.downgrade());
+        crate::gui::updater_watch::watch(view.clone(), window, cx);
         window.on_window_should_close(cx, {
             let view = view.downgrade();
             move |window, cx| {
@@ -953,6 +1022,14 @@ pub fn run_gui() {
         init(cx);
         let settings = ace_store::load_settings().unwrap_or_default();
         init_from_setting(&settings.general.language);
+        let updater = ace_update::Updater::new(ace_update::UpdaterConfig {
+            auto_check: settings.general.check_for_updates,
+            ..ace_update::UpdaterConfig::default()
+        })
+        .install_global();
+        crate::gui::runtime::tokio_rt().spawn(async move {
+            updater.run().await;
+        });
         cx.on_action(|_: &Quit, cx| {
             AceApp::handle_global_quit(cx);
         });
@@ -972,6 +1049,12 @@ pub fn run_gui() {
                 Locale::ChineseSimplified => Locale::English,
             };
             apply_locale(next, cx);
+        });
+        cx.on_action(|_: &OpenSettings, cx| {
+            open_settings_on_windows(cx);
+        });
+        cx.on_action(|_: &OpenAbout, cx| {
+            open_settings_on_windows(cx);
         });
 
         let bindings = vec![
@@ -1010,6 +1093,7 @@ pub fn run_gui() {
             ),
             mod_binding("cmd-shift-c", "ctrl-shift-c", ToggleConsole, Some("AceApp")),
             KeyBinding::new("escape", DismissModal, Some("AceApp")),
+            mod_binding("cmd-,", "ctrl-,", OpenSettings, Some("AceApp")),
             mod_binding("cmd-a", "ctrl-a", QueryResultSelectAll, Some("DataTable")),
         ];
         #[cfg(target_os = "macos")]

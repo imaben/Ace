@@ -192,7 +192,7 @@ impl AceApp {
                     .child(
                         div()
                             .occlude()
-                            .mr(px(8.))
+                            .mr(px(4.))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();
                             })
@@ -208,6 +208,24 @@ impl AceApp {
                                             Locale::ChineseSimplified => Locale::English,
                                         };
                                         apply_locale(next, cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .occlude()
+                            .mr(px(8.))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .child(
+                                Button::new("global-open-settings")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(Lucide::Settings).size(px(13.)))
+                                    .tooltip(t(Msg::SettingsTitle))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_settings(cx);
                                     })),
                             ),
                     ),

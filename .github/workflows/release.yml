@@ -1,0 +1,308 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to rebuild as a Draft (for example v0.1.0-preview)"
+        required: true
+        type: string
+
+# Never grant write by default. Only the draft job requests contents: write.
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.100.0"
+  # Pinned installers. Bump deliberately when changing tools.
+  MINISIGN_VERSION: "0.11"
+
+jobs:
+  quality:
+    name: Quality gates
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libfontconfig1-dev \
+            libfreetype-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libxcb1-dev \
+            libxcb-xkb-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libx11-dev \
+            libwayland-dev \
+            libvulkan-dev \
+            libssl-dev \
+            cmake
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+        continue-on-error: true
+      - name: Test
+        run: cargo test --workspace --all-features
+      - name: Clippy
+        run: >
+          cargo clippy --workspace --all-targets -- -D warnings
+          -A clippy::field_reassign_with_default
+          -A clippy::too_many_arguments
+          -A clippy::large_enum_variant
+          -A clippy::derivable_impls
+          -A clippy::redundant_closure
+          -A clippy::len_without_is_empty
+          -A clippy::type_complexity
+          -A clippy::if_same_then_else
+          -A clippy::new_without_default
+
+  pack-windows:
+    name: Package Windows
+    needs: quality
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Install NSIS
+        run: choco install nsis -y
+      - name: Build release binary
+        run: cargo build --release -p ace-app
+      - name: Package with cargo-packager
+        run: |
+          cargo install cargo-packager --locked --version 0.11.7
+          cargo packager --release --config packaging/packager.toml
+        continue-on-error: true
+      - name: Collect Windows artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $exe = "target/release/ace.exe"
+          if (Test-Path $exe) {
+            $portableDir = "artifacts/Ace-$version-windows-x64"
+            New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+            Copy-Item $exe "$portableDir/ace.exe"
+            Copy-Item LICENSE, NOTICE, README.md "$portableDir/"
+            Compress-Archive -Path "$portableDir/*" -DestinationPath "artifacts/Ace_$version_windows-x64-portable.zip" -Force
+            Remove-Item -Recurse -Force $portableDir
+          }
+          Get-ChildItem -Recurse target, dist, packaging -Include *.exe, *.msi, *.zip -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match "setup|nsis|Ace_" -or $_.Extension -eq ".exe" } |
+            ForEach-Object {
+              if ($_.Name -match "setup|nsis" -or $_.DirectoryName -match "packager|dist") {
+                Copy-Item $_.FullName "artifacts/$($_.Name)" -Force
+              }
+            }
+          Get-ChildItem artifacts | ForEach-Object { $_.Name }
+          if (-not (Get-ChildItem artifacts -ErrorAction SilentlyContinue)) {
+            throw "No Windows artifacts were produced"
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows
+          path: artifacts/*
+          if-no-files-found: error
+
+  pack-macos:
+    name: Package macOS
+    needs: quality
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build DMG and app archive
+        run: |
+          chmod +x packaging/build-macos-app.sh
+          packaging/build-macos-app.sh --dmg
+          version="$(awk -F'"' '/^version[[:space:]]*=/ { print $2; exit }' Cargo.toml)"
+          mkdir -p artifacts
+          if [[ -d dist/Ace.app ]]; then
+            tar -C dist -czf "artifacts/Ace_${version}_aarch64.app.tar.gz" Ace.app
+          fi
+          shopt -s nullglob
+          for dmg in dist/*.dmg; do
+            cp "$dmg" artifacts/
+          done
+          ls -la artifacts
+          test -n "$(ls artifacts/*aarch64.app.tar.gz 2>/dev/null)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos
+          path: artifacts/*
+          if-no-files-found: error
+
+  pack-linux:
+    name: Package Linux AppImage
+    needs: quality
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libfontconfig1-dev \
+            libfreetype-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libxcb1-dev \
+            libxcb-xkb-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libx11-dev \
+            libwayland-dev \
+            libvulkan-dev \
+            libssl-dev \
+            cmake \
+            libfuse2 \
+            desktop-file-utils
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build release binary
+        run: cargo build --release -p ace-app
+      - name: Package AppImage
+        run: |
+          cargo install cargo-packager --locked --version 0.11.7
+          cargo packager --release --config packaging/packager.toml --formats appimage
+          mkdir -p artifacts
+          shopt -s nullglob
+          found=0
+          for file in target/release/*.AppImage dist/*.AppImage; do
+            cp "$file" artifacts/
+            found=1
+          done
+          ls -la artifacts || true
+          test "$found" -eq 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux
+          path: artifacts/*
+          if-no-files-found: error
+
+  draft-release:
+    name: Sign and open Draft release
+    needs: [pack-windows, pack-macos, pack-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Resolve tag and version
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if [[ -z "$TAG" || "$TAG" != v* ]]; then
+            echo "tag must look like v0.1.0-preview, got: $TAG" >&2
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "$VERSION" == *preview* || "$VERSION" == *beta* || "$VERSION" == *rc* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Refuse to overwrite a published release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            DRAFT="$(gh release view "$TAG" --json isDraft --jq .isDraft)"
+            if [[ "$DRAFT" != "true" ]]; then
+              echo "Release $TAG is already published. Open a new tag instead of overwriting it." >&2
+              exit 1
+            fi
+          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: collected
+      - name: Flatten artifacts
+        run: |
+          mkdir -p artifacts
+          find collected -type f -exec cp {} artifacts/ \;
+          cp LICENSE NOTICE artifacts/
+          ls -la artifacts
+      - name: Install minisign
+        run: |
+          curl -fsSL "https://github.com/jedisct1/minisign/releases/download/${MINISIGN_VERSION}/minisign-${MINISIGN_VERSION}-linux.tar.gz" \
+            -o minisign.tgz
+          tar -xzf minisign.tgz
+          install -m 0755 minisign-linux/x86_64/minisign /usr/local/bin/minisign
+          minisign -v
+      - name: Sign artifacts
+        env:
+          ACE_VERSION: ${{ steps.meta.outputs.version }}
+          ACE_MINISIGN_SECRET_KEY: ${{ secrets.ACE_MINISIGN_SECRET_KEY }}
+        run: |
+          chmod +x packaging/sign-artifacts.sh
+          mapfile -t files < <(find artifacts -maxdepth 1 -type f ! -name '*.minisig' ! -name 'SHA256SUMS.txt')
+          packaging/sign-artifacts.sh "${files[@]}"
+      - name: Checksums and update manifest
+        run: |
+          python3 packaging/generate-update-manifest.py \
+            --version "${{ steps.meta.outputs.version }}" \
+            --tag "${{ steps.meta.outputs.tag }}" \
+            --asset-dir artifacts \
+            --output artifacts/latest.json
+          (
+            cd artifacts
+            sha256sum * > SHA256SUMS.txt
+          )
+      - name: Create or update Draft GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Ace ${{ steps.meta.outputs.version }}
+          draft: true
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          fail_on_unmatched_files: true
+          files: artifacts/*
+          body: |
+            Preview / release draft for `${{ steps.meta.outputs.tag }}`.
+
+            These builds are **not** operating-system code signed. macOS Gatekeeper
+            and Windows SmartScreen may warn on first launch. Update artifacts are
+            still verified with minisign.
+
+            Publish this Draft manually once you have checked the assets.
+            A published release is not overwritten by later workflow runs.

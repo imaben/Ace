@@ -41,8 +41,11 @@ report, redact these files.
 
 ## Scope notes
 
-- `ace update-check` only queries the GitHub Releases API. It does not
-  download or install updates.
+- The desktop updater checks public GitHub Releases (including pre-releases),
+  downloads the installer for the current platform, and verifies a minisign
+  signature plus a trusted-comment version before install. The CLI
+  `ace update-check` only reports whether a newer release exists; it does not
+  install. Preview builds are not operating-system code signed.
 - The CI workflow uses a local MySQL service with a well-known test password
   (`root` / `root`) bound to the runner. That value is not a production
   secret.

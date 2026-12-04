@@ -3,7 +3,6 @@
 use crate::gui::design::CONTROL_SIZE;
 use crate::gui::loading::{loading_bar, loading_spinner};
 use crate::gui::root::AceApp;
-use crate::gui::runtime::demo_connection;
 use crate::gui::theme::{favorite_tint, Palette};
 use crate::i18n::{connection_method_label, localize_form_error, t, t_str, timezone_label, Msg};
 use ace_core::{
@@ -222,18 +221,6 @@ impl AceApp {
                                 this.open_favorites_plist_modal(window, cx);
                             })),
                     )
-                    .child(
-                        Button::new("fav-demo")
-                            .ghost()
-                            .xsmall()
-                            .label(t(Msg::Demo))
-                            .tooltip(t(Msg::OpenBundledDemoSqlite))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let demo = demo_connection();
-                                this.load_favorite(&demo, window, cx);
-                                this.connect_active_tab(window, cx);
-                            })),
-                    ),
             )
             .into_any_element()
     }

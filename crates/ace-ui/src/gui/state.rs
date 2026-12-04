@@ -535,6 +535,7 @@ pub enum ModalState {
     NewGroup {
         name: Entity<InputState>,
     },
+    Settings,
 }
 
 pub fn sorted_variables(map: HashMap<String, String>) -> Vec<(String, String)> {

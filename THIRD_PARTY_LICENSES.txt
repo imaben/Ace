@@ -1,22 +1,23 @@
 # Third-party license inventory for Ace
-# Generated: 2026-11-22 07:45 UTC
+# Generated: 2026-12-04 02:24 UTC
 # Source: cargo metadata (crate license / license-file fields)
 # This file lists metadata only; see each crate for full license text.
 #
 # kind	name	version	license	repository
-workspace	ace-app	0.1.0	MIT	https://github.com/imaben/Ace
-workspace	ace-bundle	0.1.0	MIT	https://github.com/imaben/Ace
-workspace	ace-core	0.1.0	MIT	https://github.com/imaben/Ace
-workspace	ace-driver	0.1.0	MIT	https://github.com/imaben/Ace
-workspace	ace-io	0.1.0	MIT	https://github.com/imaben/Ace
-workspace	ace-mcp	0.1.0	MIT	https://github.com/imaben/Ace
-workspace	ace-mysql	0.1.0	MIT	https://github.com/imaben/Ace
-workspace	ace-net	0.1.0	MIT	https://github.com/imaben/Ace
-workspace	ace-postgres	0.1.0	MIT	https://github.com/imaben/Ace
-workspace	ace-sql	0.1.0	MIT	https://github.com/imaben/Ace
-workspace	ace-sqlite	0.1.0	MIT	https://github.com/imaben/Ace
-workspace	ace-store	0.1.0	MIT	https://github.com/imaben/Ace
-workspace	ace-ui	0.1.0	MIT	https://github.com/imaben/Ace
+workspace	ace-app	0.1.0-preview	Apache-2.0	https://github.com/imaben/Ace
+workspace	ace-bundle	0.1.0-preview	Apache-2.0	https://github.com/imaben/Ace
+workspace	ace-core	0.1.0-preview	Apache-2.0	https://github.com/imaben/Ace
+workspace	ace-driver	0.1.0-preview	Apache-2.0	https://github.com/imaben/Ace
+workspace	ace-io	0.1.0-preview	Apache-2.0	https://github.com/imaben/Ace
+workspace	ace-mcp	0.1.0-preview	Apache-2.0	https://github.com/imaben/Ace
+workspace	ace-mysql	0.1.0-preview	Apache-2.0	https://github.com/imaben/Ace
+workspace	ace-net	0.1.0-preview	Apache-2.0	https://github.com/imaben/Ace
+workspace	ace-postgres	0.1.0-preview	Apache-2.0	https://github.com/imaben/Ace
+workspace	ace-sql	0.1.0-preview	Apache-2.0	https://github.com/imaben/Ace
+workspace	ace-sqlite	0.1.0-preview	Apache-2.0	https://github.com/imaben/Ace
+workspace	ace-store	0.1.0-preview	Apache-2.0	https://github.com/imaben/Ace
+workspace	ace-ui	0.1.0-preview	Apache-2.0	https://github.com/imaben/Ace
+workspace	ace-update	0.1.0-preview	Apache-2.0	https://github.com/imaben/Ace
 dependency	accesskit	0.24.1	MIT OR Apache-2.0	https://github.com/AccessKit/accesskit
 dependency	accesskit_atspi_common	0.19.1	MIT OR Apache-2.0	https://github.com/AccessKit/accesskit
 dependency	accesskit_consumer	0.38.0	MIT OR Apache-2.0	https://github.com/AccessKit/accesskit
@@ -48,6 +49,7 @@ dependency	arrayvec	0.7.8	MIT OR Apache-2.0	https://github.com/bluss/arrayvec
 dependency	as-raw-xcb-connection	1.0.1	MIT OR Apache-2.0	https://github.com/psychon/as-raw-xcb-connection
 dependency	as-slice	0.2.1	MIT OR Apache-2.0	https://github.com/japaric/as-slice
 dependency	ash	0.38.0+1.3.281	MIT OR Apache-2.0	https://github.com/ash-rs/ash
+dependency	ashpd	0.11.1	MIT	https://github.com/bilelmoussaoui/ashpd
 dependency	ashpd	0.13.13	MIT	https://github.com/bilelmoussaoui/ashpd
 dependency	async-broadcast	0.7.2	MIT OR Apache-2.0	https://github.com/smol-rs/async-broadcast
 dependency	async-channel	2.5.0	Apache-2.0 OR MIT	https://github.com/smol-rs/async-channel
@@ -156,6 +158,7 @@ dependency	crypto-common	0.1.7	MIT OR Apache-2.0	https://github.com/RustCrypto/t
 dependency	crypto-common	0.2.2	MIT OR Apache-2.0	https://github.com/RustCrypto/traits
 dependency	csv	1.4.0	Unlicense/MIT	https://github.com/BurntSushi/rust-csv
 dependency	csv-core	0.1.13	Unlicense/MIT	https://github.com/BurntSushi/rust-csv
+dependency	ct-codecs	1.1.8	MIT	https://github.com/jedisct1/rust-ct-codecs
 dependency	ctor	1.0.14	Apache-2.0 OR MIT	https://github.com/mmastrac/linktime
 dependency	ctutils	0.4.8	Apache-2.0 OR MIT	https://github.com/RustCrypto/utils
 dependency	data-url	0.3.2	MIT OR Apache-2.0	https://github.com/servo/rust-url
@@ -395,6 +398,8 @@ dependency	memoffset	0.9.1	MIT	https://github.com/Gilnaa/memoffset
 dependency	mime	0.3.18	MIT OR Apache-2.0	https://github.com/hyperium/mime
 dependency	mime_guess	2.0.5	MIT	https://github.com/abonander/mime_guess
 dependency	minimal-lexical	0.2.1	MIT/Apache-2.0	https://github.com/Alexhuszagh/minimal-lexical
+dependency	minisign	0.7.9	MIT	https://github.com/jedisct1/rust-minisign
+dependency	minisign-verify	0.3.0	MIT	https://github.com/jedisct1/rust-minisign-verify
 dependency	miniz_oxide	0.8.9	MIT OR Zlib OR Apache-2.0	https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 dependency	miniz_oxide	0.9.1	MIT OR Zlib OR Apache-2.0	https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 dependency	mio	1.2.5	MIT	https://github.com/tokio-rs/mio
@@ -556,11 +561,14 @@ dependency	renderdoc-sys	1.1.0	MIT OR Apache-2.0	https://github.com/ebkalderon/r
 dependency	reqwest	0.12.28	MIT OR Apache-2.0	https://github.com/seanmonstar/reqwest
 dependency	resvg	0.45.1	Apache-2.0 OR MIT	https://github.com/linebender/resvg
 dependency	resvg	0.46.0	Apache-2.0 OR MIT	https://github.com/linebender/resvg
+dependency	rfd	0.15.4	MIT	https://github.com/PolyMeilex/rfd
 dependency	rgb	0.8.53	MIT	https://github.com/kornelski/rust-rgb
 dependency	ring	0.17.14	Apache-2.0 AND ISC	https://github.com/briansmith/ring
 dependency	ropey	2.0.0-beta.1	MIT OR Apache-2.0	https://github.com/cessen/ropey
 dependency	roxmltree	0.20.0	MIT OR Apache-2.0	https://github.com/RazrFalcon/roxmltree
 dependency	roxmltree	0.21.2	MIT OR Apache-2.0	https://github.com/RazrFalcon/roxmltree
+dependency	rpassword	7.5.5	Apache-2.0	https://github.com/conradkleinespel/rpassword
+dependency	rtoolbox	0.0.6	Apache-2.0	https://github.com/conradkleinespel/rtoolbox
 dependency	rusqlite	0.32.1	MIT	https://github.com/rusqlite/rusqlite
 dependency	rust-embed	8.14.0	MIT	https://pyrossh.dev/repos/rust-embed
 dependency	rust-embed-impl	8.14.0	MIT	https://pyrossh.dev/repos/rust-embed
@@ -581,6 +589,7 @@ dependency	rustls-webpki	0.103.17	ISC	https://github.com/rustls/webpki
 dependency	rustversion	1.0.23	MIT OR Apache-2.0	https://github.com/dtolnay/rustversion
 dependency	rustybuzz	0.20.1	MIT	https://github.com/harfbuzz/rustybuzz
 dependency	ryu	1.0.23	Apache-2.0 OR BSL-1.0	https://github.com/dtolnay/ryu
+dependency	salsa20	0.10.2	MIT OR Apache-2.0	https://github.com/RustCrypto/stream-ciphers
 dependency	same-file	1.0.6	Unlicense/MIT	https://github.com/BurntSushi/same-file
 dependency	saturating	0.1.0	MIT	https://github.com/breeswish/saturating-rs
 dependency	schannel	0.1.30	MIT	https://github.com/steffengy/schannel-rs
@@ -590,6 +599,7 @@ dependency	scoped-tls	1.0.1	MIT/Apache-2.0	https://github.com/alexcrichton/scope
 dependency	scopeguard	1.2.0	MIT OR Apache-2.0	https://github.com/bluss/scopeguard
 dependency	screencapturekit	0.2.8	MIT OR Apache-2.0	https://github.com/svtlabs/screencapturekit-rs/tree/main/screencapturekit
 dependency	screencapturekit-sys	0.2.8	MIT OR Apache-2.0	https://github.com/svtlabs/screencapturekit-rs/tree/main/screencapturekit-sys
+dependency	scrypt	0.11.0	MIT OR Apache-2.0	https://github.com/RustCrypto/password-hashes/tree/master/scrypt
 dependency	seahash	4.1.0	MIT	https://gitlab.redox-os.org/redox-os/seahash
 dependency	security-framework	3.7.0	MIT OR Apache-2.0	https://github.com/kornelski/rust-security-framework
 dependency	security-framework-sys	2.17.0	MIT OR Apache-2.0	https://github.com/kornelski/rust-security-framework
@@ -725,6 +735,7 @@ dependency	unicode-width	0.2.3	MIT OR Apache-2.0	https://github.com/unicode-rs/u
 dependency	unicode_categories	0.1.1	MIT OR Apache-2.0	https://github.com/swgillespie/unicode-categories
 dependency	untrusted	0.9.0	ISC	https://github.com/briansmith/untrusted
 dependency	url	2.5.8	MIT OR Apache-2.0	https://github.com/servo/rust-url
+dependency	urlencoding	2.1.3	MIT	https://github.com/kornelski/rust_urlencoding
 dependency	usvg	0.45.1	Apache-2.0 OR MIT	https://github.com/linebender/resvg
 dependency	usvg	0.46.0	Apache-2.0 OR MIT	https://github.com/linebender/resvg
 dependency	utf-8	0.7.6	MIT OR Apache-2.0	https://github.com/SimonSapin/rust-utf8
@@ -816,6 +827,7 @@ dependency	windows-strings	0.4.2	MIT OR Apache-2.0	https://github.com/microsoft/
 dependency	windows-strings	0.5.1	MIT OR Apache-2.0	https://github.com/microsoft/windows-rs
 dependency	windows-sys	0.48.0	MIT OR Apache-2.0	https://github.com/microsoft/windows-rs
 dependency	windows-sys	0.52.0	MIT OR Apache-2.0	https://github.com/microsoft/windows-rs
+dependency	windows-sys	0.59.0	MIT OR Apache-2.0	https://github.com/microsoft/windows-rs
 dependency	windows-sys	0.61.2	MIT OR Apache-2.0	https://github.com/microsoft/windows-rs
 dependency	windows-targets	0.48.5	MIT OR Apache-2.0	https://github.com/microsoft/windows-rs
 dependency	windows-targets	0.52.6	MIT OR Apache-2.0	https://github.com/microsoft/windows-rs
@@ -906,4 +918,4 @@ dependency	zune-jpeg	0.5.15	MIT OR Apache-2.0 OR Zlib	https://github.com/etemesi
 dependency	zvariant	5.15.1	MIT	https://github.com/z-galaxy/zbus/
 dependency	zvariant_derive	5.15.1	MIT	https://github.com/z-galaxy/zbus/
 dependency	zvariant_utils	4.2.0	MIT	https://github.com/z-galaxy/zbus/
-# package_count=902
+# package_count=914

@@ -28,6 +28,9 @@ pub struct GeneralSettings {
     pub language: String,
     pub check_for_updates: bool,
     pub confirm_delete: bool,
+    /// RFC 3339 timestamp of the last successful update check, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_check_at: Option<String>,
 }
 
 impl Default for GeneralSettings {
@@ -38,6 +41,7 @@ impl Default for GeneralSettings {
             language: "system".into(),
             check_for_updates: true,
             confirm_delete: true,
+            last_check_at: None,
         }
     }
 }
@@ -189,5 +193,49 @@ mod tests {
     #[test]
     fn empty_toml_is_rejected() {
         assert!(AppSettings::from_toml("").is_err());
+    }
+
+    #[test]
+    fn missing_last_check_at_still_loads() {
+        let raw = r#"
+[general]
+language = "en"
+check_for_updates = true
+confirm_delete = true
+
+[table]
+rows_per_page = 1000
+null_display = "NULL"
+font_size = 13.0
+row_height = 22.0
+show_row_numbers = true
+
+[editor]
+font_family = "Menlo"
+font_size = 13.0
+tab_width = 4
+soft_wrap = false
+auto_complete = true
+theme = "Dark Ace"
+
+[network]
+connect_timeout_secs = 30
+keep_alive_secs = 60
+ssh_binary = "ssh"
+query_timeout_secs = 0
+
+[mcp]
+enabled = false
+bind_host = "127.0.0.1"
+bind_port = 3847
+read_only = true
+
+[appearance]
+theme_mode = "system"
+"#;
+        let parsed = AppSettings::from_toml(raw).expect("old settings without last_check_at");
+        assert_eq!(parsed.general.last_check_at, None);
+        assert!(parsed.general.check_for_updates);
+        assert_eq!(parsed.appearance.theme_mode, ThemeMode::System);
     }
 }

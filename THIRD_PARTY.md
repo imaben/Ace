@@ -1,8 +1,8 @@
 # Third-party licenses
 
-Ace itself is licensed under the MIT License in [`LICENSE`](LICENSE). That
-matches the `license = "MIT"` field already declared in the workspace
-`Cargo.toml`. This review did **not** relicense the project.
+Ace itself is licensed under the Apache License 2.0 in [`LICENSE`](LICENSE),
+with copyright and notice text in [`NOTICE`](NOTICE). That matches the
+`license = "Apache-2.0"` field in the workspace `Cargo.toml`.
 
 ## How to regenerate the inventory
 
@@ -31,7 +31,7 @@ permissive combinations (BSD, ISC, Zlib, Unicode-3.0, CC0, and similar).
 Notable exceptions and compatibility notes:
 
 - **GPUI Kit 0.10.0** and the related `gpui-*` crates are Apache-2.0, which
-  is compatible with distributing Ace under MIT.
+  is compatible with distributing Ace under Apache-2.0.
 - **MPL-2.0** crates currently in the graph include `cbindgen`, `dwrote`,
   and `option-ext`. They are used as unmodified dependencies. MPL is a
   file-level weak copyleft; if you modify those crates in-tree, follow the
@@ -68,7 +68,7 @@ Compatibility with favorites plists and related file formats does not by
 itself copy Sequel Ace's source.
 
 If source or assets under an incompatible license are later vendored into
-this tree, the MIT declaration must be revisited. **Do not silently
+this tree, the Apache-2.0 declaration must be revisited. **Do not silently
 relicense Ace** to "fix" such a conflict; document the finding and decide
 explicitly.
 

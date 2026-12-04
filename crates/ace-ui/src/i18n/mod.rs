@@ -49,9 +49,15 @@ pub fn init_from_setting(saved: &str) {
 
 /// Persist an explicit language choice to `settings.toml`.
 pub fn persist_locale(locale: Locale) {
+    persist_language_setting(locale.id());
+}
+
+/// Persist `general.language` (`system`, `en`, or `zh-Hans`) and activate it.
+pub fn persist_language_setting(setting: &str) {
+    set_current_locale(Locale::resolve(setting, &system_locale_tag()));
     match ace_store::load_settings() {
         Ok(mut settings) => {
-            settings.general.language = locale.id().to_string();
+            settings.general.language = setting.to_string();
             if let Err(err) = ace_store::save_settings(&settings) {
                 tracing::warn!("failed to save language setting: {err}");
             }
