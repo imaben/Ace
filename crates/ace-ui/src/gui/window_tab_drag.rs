@@ -70,10 +70,11 @@ impl TabDropTarget {
                 window.on_mouse_event(|event: &MouseUpEvent, phase, window, cx| {
                     if phase.capture() && event.button == MouseButton::Left {
                         if let Some(drag) = current_drag(window, cx) {
-                            let drop = cx
-                                .has_active_drag()
-                                .then(|| drop_at_cursor(window, cx))
-                                .unwrap_or(TabDrop::Cancel);
+                            let drop = if cx.has_active_drag() {
+                                drop_at_cursor(window, cx)
+                            } else {
+                                TabDrop::Cancel
+                            };
                             clear_drag(cx);
                             match drop {
                                 TabDrop::Place(target, placement) => {
