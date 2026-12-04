@@ -98,9 +98,8 @@ impl AceGridDelegate {
         }
     }
 
-    pub fn with_on_sort(mut self, handler: SortHandler) -> Self {
+    pub fn set_on_sort(&mut self, handler: SortHandler) {
         self.on_sort = Some(handler);
-        self
     }
 
     pub fn with_row_multi_select(mut self) -> Self {
@@ -108,19 +107,16 @@ impl AceGridDelegate {
         self
     }
 
-    pub fn with_on_cell_click(mut self, handler: CellDoubleClickHandler) -> Self {
+    pub fn set_on_cell_click(&mut self, handler: CellDoubleClickHandler) {
         self.on_cell_click = Some(handler);
-        self
     }
 
-    pub fn with_on_cell_double_click(mut self, handler: CellDoubleClickHandler) -> Self {
+    pub fn set_on_cell_double_click(&mut self, handler: CellDoubleClickHandler) {
         self.on_cell_double_click = Some(handler);
-        self
     }
 
-    pub fn with_on_grid_action(mut self, handler: QueryGridActionHandler) -> Self {
+    pub fn set_on_grid_action(&mut self, handler: QueryGridActionHandler) {
         self.on_grid_action = Some(handler);
-        self
     }
 
     pub fn set_empty_label(&mut self, empty_label: impl Into<SharedString>) {

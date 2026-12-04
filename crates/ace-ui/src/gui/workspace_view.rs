@@ -9,6 +9,8 @@ use crate::gui::root::AceApp;
 use crate::gui::shortcuts::mod_shortcut;
 use crate::gui::state::{QueryDrawerTab, WorkspaceSession};
 use crate::gui::theme::{favorite_tint, Palette};
+#[cfg(windows)]
+use crate::gui::window_tab_drag::{hovered_placement, TabPlacement};
 use crate::gui::window_tabs::can_close_tab;
 use crate::i18n::{current_locale, t, t_str, tf, Locale, Msg};
 use crate::views::MainViewTab;
@@ -28,12 +30,51 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+#[cfg(windows)]
+fn tab_insert_marker(accent: Rgba) -> impl IntoElement {
+    div()
+        .absolute()
+        .left(px(-3.))
+        .top(px(3.))
+        .bottom(px(3.))
+        .w(px(2.))
+        .rounded(px(1.))
+        .bg(accent)
+}
+
 impl AceApp {
     /// Integrated custom TitleBar + multi-tab bar (transparent macOS traffic lights + cross-platform controls).
     pub(crate) fn render_tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::for_app(cx);
         let active_idx = self.active_tab;
         let can_close = can_close_tab(self.tabs.len());
+        #[cfg(windows)]
+        let placement = hovered_placement(&cx.entity(), cx);
+
+        let tab_strip = h_flex()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .gap(px(4.))
+            .items_center();
+        #[cfg(windows)]
+        let tab_strip = tab_strip
+            .when(placement == Some(TabPlacement::Merge), |el| {
+                el.border_b_2().border_color(p.accent)
+            })
+            .child(self.tab_drop_target.hit_area());
+        let new_tab_area = div()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            });
+        #[cfg(windows)]
+        let new_tab_area = new_tab_area
+            .relative()
+            .when(placement == Some(TabPlacement::End), |el| {
+                el.child(tab_insert_marker(p.accent))
+            });
 
         TitleBar::new()
             .bg(p.tabbar_bg)
@@ -45,121 +86,143 @@ impl AceApp {
                     .h_full()
                     .gap(px(4.))
                     .items_center()
-                    .when(!cfg!(target_os = "macos"), |el| {
-                        el.child(
-                            div().flex().items_center().mr(px(4.)).child(
-                                img("icons/ace-64.png")
-                                    .size(px(18.))
-                                    .rounded(px(4.))
-                                    .flex_shrink_0(),
-                            ),
-                        )
-                    })
-                    .children(self.tabs.iter().enumerate().map(|(idx, tab)| {
-                        let is_active = idx == active_idx;
-                        let title = tab.title(cx);
-                        let tint = favorite_tint(tab.color_index());
-                        let connected = tab.session.is_some();
-
-                        h_flex()
-                            .id(SharedString::from(format!("win-tab-{}", tab.id)))
-                            .occlude()
-                            .h(px(24.))
-                            .max_w(px(220.))
-                            .min_w(px(110.))
-                            .px(px(9.))
-                            .gap(px(6.))
-                            .items_center()
-                            .rounded(px(6.))
-                            .cursor_pointer()
-                            .when(is_active, |el| {
-                                el.bg(p.toolbar_bg).border_1().border_color(p.border)
-                            })
-                            .when(!is_active, |el| el.hover(|h| h.bg(p.hover_bg)))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation();
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.switch_tab(idx, cx);
-                            }))
-                            .child(match tint {
-                                Some(c) => div()
-                                    .size(px(7.))
-                                    .rounded(px(4.))
-                                    .bg(c)
-                                    .flex_shrink_0()
-                                    .into_any_element(),
-                                None => div()
-                                    .size(px(7.))
-                                    .rounded(px(4.))
-                                    .bg(if connected {
-                                        p.success
-                                    } else {
-                                        p.text_disabled
-                                    })
-                                    .flex_shrink_0()
-                                    .into_any_element(),
-                            })
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .text_size(px(11.))
-                                    .when(is_active, |el| {
-                                        el.font_weight(FontWeight::MEDIUM).text_color(p.text)
-                                    })
-                                    .when(!is_active, |el| el.text_color(p.text_muted))
-                                    .child(title),
-                            )
-                            .when(can_close, |el| {
+                    .child(
+                        tab_strip
+                            .when(!cfg!(target_os = "macos"), |el| {
                                 el.child(
-                                    div()
-                                        .id(SharedString::from(format!("close-tab-{}", tab.id)))
-                                        .size(px(15.))
-                                        .rounded(px(3.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .hover(|h| h.bg(p.hover_bg))
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            cx.stop_propagation();
-                                            this.close_tab(idx, window, cx);
-                                        }))
-                                        .child(
-                                            Icon::new(Lucide::X)
-                                                .size(px(10.))
-                                                .text_color(p.text_muted),
-                                        ),
+                                    div().flex().items_center().mr(px(4.)).child(
+                                        img("icons/ace-64.png")
+                                            .size(px(18.))
+                                            .rounded(px(4.))
+                                            .flex_shrink_0(),
+                                    ),
                                 )
                             })
-                    }))
-                    .child(
-                        div()
-                            .occlude()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation();
-                            })
+                            .children(self.tabs.iter().enumerate().map(|(idx, tab)| {
+                                let is_active = idx == active_idx;
+                                let title = tab.title(cx);
+                                let tint = favorite_tint(tab.color_index());
+                                let connected = tab.session.is_some();
+
+                                let item = h_flex()
+                                    .id(SharedString::from(format!("win-tab-{}", tab.id)))
+                                    .occlude()
+                                    .h(px(24.))
+                                    .max_w(px(220.))
+                                    .min_w(px(110.))
+                                    .px(px(9.))
+                                    .gap(px(6.))
+                                    .items_center()
+                                    .rounded(px(6.))
+                                    .cursor_pointer()
+                                    .when(is_active, |el| {
+                                        el.bg(p.toolbar_bg).border_1().border_color(p.border)
+                                    })
+                                    .when(!is_active, |el| el.hover(|h| h.bg(p.hover_bg)))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.switch_tab(idx, cx);
+                                    }));
+                                #[cfg(windows)]
+                                let item = item
+                                    .relative()
+                                    .child(self.tab_drop_target.tab_hit_area(tab.id))
+                                    .when(placement == Some(TabPlacement::Before(tab.id)), |el| {
+                                        el.child(tab_insert_marker(p.accent))
+                                    })
+                                    .when(
+                                        self.modal.is_none() && tab.can_move_between_windows(),
+                                        |el| {
+                                            let source = cx.entity().downgrade();
+                                            let drag_title = SharedString::from(title.clone());
+                                            el.on_drag(tab.id, move |id, _, window, cx| {
+                                                super::window_tab_drag::start_drag(
+                                                    *id,
+                                                    drag_title.clone(),
+                                                    source.clone(),
+                                                    window,
+                                                    cx,
+                                                )
+                                            })
+                                        },
+                                    );
+
+                                item.child(match tint {
+                                    Some(c) => div()
+                                        .size(px(7.))
+                                        .rounded(px(4.))
+                                        .bg(c)
+                                        .flex_shrink_0()
+                                        .into_any_element(),
+                                    None => div()
+                                        .size(px(7.))
+                                        .rounded(px(4.))
+                                        .bg(if connected {
+                                            p.success
+                                        } else {
+                                            p.text_disabled
+                                        })
+                                        .flex_shrink_0()
+                                        .into_any_element(),
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .whitespace_nowrap()
+                                        .text_size(px(11.))
+                                        .when(is_active, |el| {
+                                            el.font_weight(FontWeight::MEDIUM).text_color(p.text)
+                                        })
+                                        .when(!is_active, |el| el.text_color(p.text_muted))
+                                        .child(title),
+                                )
+                                .when(can_close, |el| {
+                                    el.child(
+                                        div()
+                                            .id(SharedString::from(format!("close-tab-{}", tab.id)))
+                                            .size(px(15.))
+                                            .rounded(px(3.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .hover(|h| h.bg(p.hover_bg))
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation();
+                                            })
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.close_tab(idx, window, cx);
+                                            }))
+                                            .child(
+                                                Icon::new(Lucide::X)
+                                                    .size(px(10.))
+                                                    .text_color(p.text_muted),
+                                            ),
+                                    )
+                                })
+                            }))
                             .child(
-                                Button::new("new-win-tab")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(Icon::new(Lucide::Plus).size(px(12.)))
-                                    .tooltip(tf(
-                                        Msg::NewConnectionTabShortcut,
-                                        &[("shortcut", &mod_shortcut("T"))],
-                                    ))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.new_tab(window, cx);
-                                    })),
-                            ),
+                                new_tab_area.child(
+                                    Button::new("new-win-tab")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(Icon::new(Lucide::Plus).size(px(12.)))
+                                        .tooltip(tf(
+                                            Msg::NewConnectionTabShortcut,
+                                            &[("shortcut", &mod_shortcut("T"))],
+                                        ))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.new_tab(window, cx);
+                                        })),
+                                ),
+                            )
+                            .child(div().flex_1()),
                     )
-                    .child(div().flex_1())
                     .child(
                         div()
                             .occlude()

@@ -77,6 +77,8 @@ pub struct AceApp {
     pub(crate) allow_close: bool,
     pub(crate) draft_save_epoch: u64,
     pub(crate) last_export_dir: Option<PathBuf>,
+    #[cfg(windows)]
+    pub(crate) tab_drop_target: super::window_tab_drag::TabDropTarget,
 }
 
 impl Drop for AceApp {
@@ -448,11 +450,7 @@ pub(crate) fn install_menus(cx: &mut App) {
     ]);
 }
 
-pub(crate) fn create_draft(
-    window: &mut Window,
-    cx: &mut Context<AceApp>,
-    subs: &mut Vec<Subscription>,
-) -> ConnectionDraft {
+pub(crate) fn create_draft(window: &mut Window, cx: &mut Context<AceApp>) -> ConnectionDraft {
     let inputs = ConnectionFormInputs {
         name: new_input(window, cx, "", t(Msg::OptionalName), false),
         host: new_input(window, cx, "127.0.0.1", "127.0.0.1", false),
@@ -481,6 +479,38 @@ pub(crate) fn create_draft(
         favorites_search: new_input(window, cx, "", t(Msg::SearchFavorites), false),
     };
 
+    let mut draft = ConnectionDraft {
+        selected_favorite: None,
+        selected_group: None,
+        engine: EngineKind::Mysql,
+        method: ConnectionMethod::Tcp,
+        color_index: -1,
+        timezone: TimeZoneMode::Server,
+        use_ssl: false,
+        verify_server_cert: false,
+        request_rsa_key: false,
+        allow_data_local_infile: false,
+        enable_cleartext_plugin: false,
+        use_compression: true,
+        form_error: None,
+        test_status: None,
+        connecting: false,
+        testing: false,
+        inputs,
+        retained_password: None,
+        subscriptions: Vec::new(),
+    };
+    bind_draft_inputs(&mut draft, window, cx);
+    draft
+}
+
+pub(crate) fn bind_draft_inputs(
+    draft: &mut ConnectionDraft,
+    window: &mut Window,
+    cx: &mut Context<AceApp>,
+) {
+    let inputs = &draft.inputs;
+    let mut subs = Vec::new();
     // Live filter favorites & live tab title updates
     for live_in in [&inputs.favorites_search, &inputs.name] {
         subs.push(
@@ -510,28 +540,8 @@ pub(crate) fn create_draft(
         );
     }
 
-    ConnectionDraft {
-        selected_favorite: None,
-        selected_group: None,
-        engine: EngineKind::Mysql,
-        method: ConnectionMethod::Tcp,
-        color_index: -1,
-        timezone: TimeZoneMode::Server,
-        use_ssl: false,
-        verify_server_cert: false,
-        request_rsa_key: false,
-        allow_data_local_infile: false,
-        enable_cleartext_plugin: false,
-        use_compression: true,
-        form_error: None,
-        test_status: None,
-        connecting: false,
-        testing: false,
-        inputs,
-        retained_password: None,
-    }
+    draft.subscriptions = subs;
 }
-
 
 fn is_bundled_demo_connection(info: &ConnectionInfo) -> bool {
     if info.engine != EngineKind::Sqlite {
@@ -600,15 +610,22 @@ impl AceApp {
             .and_then(|h| h.pinned_tables().ok())
             .unwrap_or_default();
 
-        let mut subs = Vec::new();
         let first_tab = WorkspaceTab {
             id: Uuid::new_v4(),
-            draft: create_draft(window, cx, &mut subs),
+            draft: create_draft(window, cx),
             session: None,
         };
 
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        let subscriptions = vec![
+            #[cfg(windows)]
+            cx.observe_window_activation(window, |_, window, cx| {
+                if !window.is_window_active() {
+                    super::window_tab_drag::cancel_drag(window, cx);
+                }
+            }),
+        ];
 
         Self {
             tabs: vec![first_tab],
@@ -620,11 +637,13 @@ impl AceApp {
             modal: None,
             dark_mode,
             focus_handle,
-            _subscriptions: subs,
+            _subscriptions: subscriptions,
             _modal_subscriptions: Vec::new(),
             allow_close: false,
             draft_save_epoch: 0,
             last_export_dir: None,
+            #[cfg(windows)]
+            tab_drop_target: super::window_tab_drag::TabDropTarget::new(window),
         }
     }
 
@@ -658,9 +677,7 @@ impl AceApp {
         if self.modal.is_some() {
             return;
         }
-        let mut subs = Vec::new();
-        let draft = create_draft(window, cx, &mut subs);
-        self._subscriptions.extend(subs);
+        let draft = create_draft(window, cx);
         let tab = WorkspaceTab {
             id: Uuid::new_v4(),
             draft,
@@ -818,7 +835,11 @@ impl Render for AceApp {
             .on_action(cx.listener(|this, _: &ToggleConsole, _, cx| {
                 this.toggle_console(cx);
             }))
-            .on_action(cx.listener(|this, _: &DismissModal, _, cx| {
+            .on_action(cx.listener(|this, _: &DismissModal, _window, cx| {
+                #[cfg(windows)]
+                if super::window_tab_drag::cancel_drag(_window, cx) {
+                    return;
+                }
                 if this.modal.is_some() {
                     this.close_modal(cx);
                 } else if this
@@ -935,6 +956,15 @@ impl AssetSource for AceAssets {
 }
 
 pub(crate) fn open_main_window(cx: &mut App) {
+    let _ = open_window_with(workspace_window_options(cx), cx, None);
+}
+
+#[cfg(windows)]
+pub(crate) fn open_empty_workspace_window(cx: &mut App) -> Option<Entity<AceApp>> {
+    open_window_with(workspace_window_options(cx), cx, None)
+}
+
+fn workspace_window_options(cx: &App) -> WindowOptions {
     let mut opts = TitleBar::window_options();
     if let Some(tb) = opts.titlebar.as_mut() {
         tb.title = Some("Ace".into());
@@ -950,7 +980,7 @@ pub(crate) fn open_main_window(cx: &mut App) {
     opts.window_bounds = Some(WindowBounds::Windowed(bounds));
     opts.window_min_size = Some(size(px(860.), px(540.)));
 
-    open_window_with(opts, cx, None);
+    opts
 }
 
 /// Open a new Ace window already connected to `snapshot`, with its table selected.
@@ -958,21 +988,7 @@ pub(crate) fn open_connected_window(
     snapshot: crate::gui::window_tabs::DuplicateTabSnapshot,
     cx: &mut App,
 ) {
-    let mut opts = TitleBar::window_options();
-    if let Some(tb) = opts.titlebar.as_mut() {
-        tb.title = Some("Ace".into());
-    }
-    let window_size = size(px(1260.), px(800.));
-    let mut bounds = Bounds::centered(None, window_size, cx);
-    let existing = cx.windows().len();
-    if existing > 0 {
-        let (dx, dy) = cascade_offset(existing, 28.0);
-        bounds.origin.x += px(dx);
-        bounds.origin.y += px(dy);
-    }
-    opts.window_bounds = Some(WindowBounds::Windowed(bounds));
-    opts.window_min_size = Some(size(px(860.), px(540.)));
-    open_window_with(opts, cx, Some(snapshot));
+    let _ = open_window_with(workspace_window_options(cx), cx, Some(snapshot));
     cx.activate(true);
 }
 
@@ -980,8 +996,8 @@ fn open_window_with(
     opts: WindowOptions,
     cx: &mut App,
     snapshot: Option<crate::gui::window_tabs::DuplicateTabSnapshot>,
-) {
-    if let Err(err) = open_window(opts, cx, |window, cx| {
+) -> Option<Entity<AceApp>> {
+    match open_window(opts, cx, |window, cx| {
         let view = cx.new(|cx| AceApp::new(window, cx));
         crate::gui::query_stash::register_instance(view.downgrade());
         crate::gui::updater_watch::watch(view.clone(), window, cx);
@@ -1002,7 +1018,11 @@ fn open_window_with(
         }
         view
     }) {
-        tracing::error!("Failed to open Ace window: {err:?}");
+        Ok((_, view)) => Some(view),
+        Err(err) => {
+            tracing::error!("Failed to open Ace window: {err:?}");
+            None
+        }
     }
 }
 

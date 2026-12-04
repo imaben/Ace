@@ -28,6 +28,8 @@ mod structure_ddl;
 mod table_list_menu;
 pub mod theme;
 mod widgets;
+#[cfg(windows)]
+mod window_tab_drag;
 mod window_tabs;
 pub mod workspace_view;
 

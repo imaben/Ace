@@ -74,6 +74,7 @@ pub struct ConnectionDraft {
     pub inputs: ConnectionFormInputs,
     /// Password retained from favorite / keychain when not explicitly retyped.
     pub retained_password: Option<String>,
+    pub(crate) subscriptions: Vec<Subscription>,
 }
 
 /// A live connected database workspace inside a tab.
@@ -151,6 +152,7 @@ pub struct WorkspaceSession {
     pub status: String,
     pub loading: LoadingTracker,
     pub table_load_seq: u64,
+    pub(crate) subscriptions: Vec<Subscription>,
 }
 
 impl WorkspaceSession {
@@ -265,6 +267,15 @@ pub struct WorkspaceTab {
 }
 
 impl WorkspaceTab {
+    #[cfg(windows)]
+    pub(crate) fn can_move_between_windows(&self) -> bool {
+        !self.draft.connecting
+            && !self.draft.testing
+            && self.session.as_ref().is_none_or(|session| {
+                !session.loading.is_any() && session.query_edit.is_none()
+            })
+    }
+
     pub fn title(&self, cx: &App) -> String {
         if let Some(s) = &self.session {
             let name = if s.info.name.trim().is_empty() {

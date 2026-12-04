@@ -415,16 +415,6 @@ impl AceApp {
             SelectState::new(SearchableVec::new(db_items), selected_db_ix, window, cx)
                 .searchable(true)
         });
-        let db_sub = cx.subscribe_in(
-            &db_select,
-            window,
-            move |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
-                if let SelectEvent::Confirm(Some(db_name)) = ev {
-                    this.switch_database(db_name.to_string(), window, cx);
-                }
-            },
-        );
-        self._subscriptions.push(db_sub);
 
         let filter_cols: Vec<SharedString> = vec![t(Msg::CustomWhere)];
         let filter_col_select = cx.new(|cx| {
@@ -450,86 +440,14 @@ impl AceApp {
         });
 
         let content_filter_value = new_input(window, cx, "", t(Msg::FilterValuePlaceholder), false);
-        let filter_enter_sub = cx.subscribe_in(
-            &content_filter_value,
-            window,
-            |this, _, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.apply_content_filter(window, cx);
-                }
-            },
-        );
-        self._subscriptions.push(filter_enter_sub);
 
         let cell_edit_input = new_input(window, cx, "", t(Msg::EditSelectedCell), false);
-        let cell_enter_sub = cx.subscribe_in(
-            &cell_edit_input,
-            window,
-            |this, _, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.save_inline_cell_edit(false, window, cx);
-                }
-            },
-        );
-        self._subscriptions.push(cell_enter_sub);
 
         let query_cell_edit_input = new_input(window, cx, "", t(Msg::EditCell), false);
-        let query_cell_edit_sub = cx.subscribe_in(
-            &query_cell_edit_input,
-            window,
-            |this, _, ev: &InputEvent, window, cx| match ev {
-                InputEvent::PressEnter { .. } => {
-                    this.commit_query_cell_edit(false, window, cx);
-                }
-                InputEvent::Blur => {
-                    this.commit_query_cell_edit(false, window, cx);
-                }
-                _ => {}
-            },
-        );
-        self._subscriptions.push(query_cell_edit_sub);
 
-        let weak_self = cx.entity().downgrade();
-        let on_sort: crate::gui::data_grid::SortHandler = Rc::new(move |col, sort, window, cx| {
-            let _ = weak_self.update(cx, |this, cx| {
-                this.apply_content_sort(col, sort, window, cx);
-            });
-        });
-
-        let content_cell_click = {
-            let weak_self = cx.entity().downgrade();
-            Rc::new(move |row, col, window: &mut Window, cx: &mut App| {
-                let _ = weak_self.update(cx, |this, cx| {
-                    this.on_select_content_cell(row, col, window, cx);
-                });
-            })
-        };
-        let content_cell_double = {
-            let weak_self = cx.entity().downgrade();
-            Rc::new(move |row, col, window: &mut Window, cx: &mut App| {
-                let _ = weak_self.update(cx, |this, cx| {
-                    this.on_select_content_cell(row, col, window, cx);
-                    this.open_selected_cell_editor(window, cx);
-                });
-            })
-        };
-        let content_grid_action = {
-            let weak_self = cx.entity().downgrade();
-            Rc::new(move |action, window: &mut Window, cx: &mut App| {
-                let _ = weak_self.update(cx, |this, cx| match action {
-                    QueryGridAction::SelectAll => this.select_all_content_rows(window, cx),
-                    QueryGridAction::DeleteSelected => this.request_delete_content_rows(window, cx),
-                });
-            })
-        };
         let content_table = cx.new(|cx| {
             TableState::new(
-                AceGridDelegate::new(t(Msg::NoRows), true)
-                    .with_on_sort(on_sort)
-                    .with_row_multi_select()
-                    .with_on_cell_click(content_cell_click)
-                    .with_on_cell_double_click(content_cell_double)
-                    .with_on_grid_action(content_grid_action),
+                AceGridDelegate::new(t(Msg::NoRows), true).with_row_multi_select(),
                 window,
                 cx,
             )
@@ -539,61 +457,17 @@ impl AceApp {
             .row_header(false)
         });
 
-        let content_sub = cx.subscribe_in(
-            &content_table,
-            window,
-            move |this, _, ev: &TableEvent, window, cx| match ev {
-                TableEvent::SelectRow(r) => this.on_content_row_click(*r, window, cx),
-                TableEvent::RightClickedRow(Some(r)) => this.on_content_right_click(*r, window, cx),
-                _ => {}
-            },
-        );
-        self._subscriptions.push(content_sub);
-
         let structure_table = cx.new(|cx| {
             TableState::new(AceGridDelegate::new(t(Msg::NoColumns), false), window, cx)
                 .row_selectable(true)
                 .col_resizable(true)
         });
-        let struct_sub = cx.subscribe_in(
-            &structure_table,
-            window,
-            move |this, _, ev: &TableEvent, window, cx| match ev {
-                TableEvent::SelectRow(r) => {
-                    if let Some(s) = this.session_by_tab_mut(tab_id) {
-                        s.selected_structure_row = Some(*r);
-                    }
-                    cx.notify();
-                }
-                TableEvent::DoubleClickedRow(r) => {
-                    if let Some(s) = this.session_by_tab_mut(tab_id) {
-                        s.selected_structure_row = Some(*r);
-                    }
-                    this.open_edit_selected_column_modal(window, cx);
-                }
-                _ => {}
-            },
-        );
-        self._subscriptions.push(struct_sub);
 
         let index_table = cx.new(|cx| {
             TableState::new(AceGridDelegate::new(t(Msg::NoIndexes), false), window, cx)
                 .row_selectable(true)
                 .col_resizable(true)
         });
-        let idx_sub = cx.subscribe_in(
-            &index_table,
-            window,
-            move |this, _, ev: &TableEvent, _window, cx| {
-                if let TableEvent::SelectRow(r) = ev {
-                    if let Some(s) = this.session_by_tab_mut(tab_id) {
-                        s.selected_index_row = Some(*r);
-                    }
-                    cx.notify();
-                }
-            },
-        );
-        self._subscriptions.push(idx_sub);
 
         let relation_table = cx.new(|cx| {
             TableState::new(
@@ -604,64 +478,16 @@ impl AceApp {
             .row_selectable(true)
             .col_resizable(true)
         });
-        let rel_sub = cx.subscribe_in(
-            &relation_table,
-            window,
-            move |this, _, ev: &TableEvent, _window, cx| {
-                if let TableEvent::SelectRow(r) = ev {
-                    if let Some(s) = this.session_by_tab_mut(tab_id) {
-                        s.selected_relation_row = Some(*r);
-                    }
-                    cx.notify();
-                }
-            },
-        );
-        self._subscriptions.push(rel_sub);
 
         let trigger_table = cx.new(|cx| {
             TableState::new(AceGridDelegate::new(t(Msg::NoTriggers), false), window, cx)
                 .row_selectable(true)
                 .col_resizable(true)
         });
-        let trg_sub = cx.subscribe_in(
-            &trigger_table,
-            window,
-            move |this, _, ev: &TableEvent, _window, cx| {
-                if let TableEvent::SelectRow(r) = ev {
-                    if let Some(s) = this.session_by_tab_mut(tab_id) {
-                        s.selected_trigger_row = Some(*r);
-                    }
-                    cx.notify();
-                }
-            },
-        );
-        self._subscriptions.push(trg_sub);
 
-        let query_edit_handler = {
-            let weak_self = cx.entity().downgrade();
-            Rc::new(move |row, col, window: &mut Window, cx: &mut App| {
-                let _ = weak_self.update(cx, |this, cx| {
-                    this.begin_query_cell_edit(row, col, window, cx);
-                });
-            })
-        };
-        let query_grid_action = {
-            let weak_self = cx.entity().downgrade();
-            Rc::new(move |action, window: &mut Window, cx: &mut App| {
-                let _ = weak_self.update(cx, |this, cx| match action {
-                    QueryGridAction::SelectAll => this.select_all_query_result_rows(window, cx),
-                    QueryGridAction::DeleteSelected => {
-                        this.request_delete_query_result_rows(window, cx)
-                    }
-                });
-            })
-        };
         let query_result_table = cx.new(|cx| {
             TableState::new(
-                AceGridDelegate::new(t(Msg::RunQueryToSeeResults), false)
-                    .with_row_multi_select()
-                    .with_on_cell_double_click(query_edit_handler)
-                    .with_on_grid_action(query_grid_action),
+                AceGridDelegate::new(t(Msg::RunQueryToSeeResults), false).with_row_multi_select(),
                 window,
                 cx,
             )
@@ -669,33 +495,9 @@ impl AceApp {
             .col_resizable(true)
             .row_header(false)
         });
-        let qres_sub = cx.subscribe_in(
-            &query_result_table,
-            window,
-            move |this, _, ev: &TableEvent, window, cx| match ev {
-                TableEvent::SelectRow(r) => this.on_query_result_row_click(*r, window, cx),
-                TableEvent::RightClickedRow(Some(r)) => {
-                    this.on_query_result_right_click(*r, window, cx)
-                }
-                _ => {}
-            },
-        );
-        self._subscriptions.push(qres_sub);
 
         let object_filter = new_input(window, cx, "", t(Msg::FilterTables), false);
         let console_filter = new_input(window, cx, "", t(Msg::FilterConsole), false);
-        for live_filter in [&object_filter, &console_filter] {
-            self._subscriptions.push(cx.subscribe_in(
-                live_filter,
-                window,
-                |_this, _, ev: &InputEvent, _w, cx| {
-                    if matches!(ev, InputEvent::Change) {
-                        cx.notify();
-                    }
-                },
-            ));
-        }
-
         let schema_catalog = SchemaCatalog::new();
         schema_catalog.set_databases(bundle.databases.clone());
         schema_catalog.set_objects(
@@ -728,28 +530,9 @@ impl AceApp {
                 Some(Rc::new(SqlCompletionProvider::new(provider_catalog)));
             ed
         });
-        let qed_sub = cx.subscribe_in(
-            &query_editor,
-            window,
-            |this, _, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    this.schedule_save_query_drafts(window, cx);
-                }
-                if matches!(
-                    ev,
-                    InputEvent::PressEnter {
-                        secondary: true,
-                        ..
-                    }
-                ) {
-                    this.run_custom_query(true, window, cx);
-                }
-            },
-        );
-        self._subscriptions.push(qed_sub);
 
         let query_draft_key = self.query_draft_key_for(tab_id, &info);
-        WorkspaceSession {
+        let mut session = WorkspaceSession {
             info,
             conn: bundle.conn,
             raw_conn: bundle.raw_conn,
@@ -809,7 +592,286 @@ impl AceApp {
             status: bundle.status,
             loading: LoadingTracker::default(),
             table_load_seq: 0,
+            subscriptions: Vec::new(),
+        };
+        Self::bind_workspace_session(tab_id, &mut session, window, cx);
+        session
+    }
+
+    fn bind_workspace_session(
+        tab_id: Uuid,
+        session: &mut WorkspaceSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut subscriptions = Vec::new();
+        let weak_self = cx.entity().downgrade();
+        let on_sort: crate::gui::data_grid::SortHandler = Rc::new(move |col, sort, window, cx| {
+            let _ = weak_self.update(cx, |this, cx| {
+                this.apply_content_sort(col, sort, window, cx);
+            });
+        });
+
+        let content_cell_click = {
+            let weak_self = cx.entity().downgrade();
+            Rc::new(move |row, col, window: &mut Window, cx: &mut App| {
+                let _ = weak_self.update(cx, |this, cx| {
+                    this.on_select_content_cell(row, col, window, cx);
+                });
+            })
+        };
+        let content_cell_double = {
+            let weak_self = cx.entity().downgrade();
+            Rc::new(move |row, col, window: &mut Window, cx: &mut App| {
+                let _ = weak_self.update(cx, |this, cx| {
+                    this.on_select_content_cell(row, col, window, cx);
+                    this.open_selected_cell_editor(window, cx);
+                });
+            })
+        };
+        let content_grid_action = {
+            let weak_self = cx.entity().downgrade();
+            Rc::new(move |action, window: &mut Window, cx: &mut App| {
+                let _ = weak_self.update(cx, |this, cx| match action {
+                    QueryGridAction::SelectAll => this.select_all_content_rows(window, cx),
+                    QueryGridAction::DeleteSelected => this.request_delete_content_rows(window, cx),
+                });
+            })
+        };
+        session.content_table.update(cx, |table, _| {
+            let delegate = table.delegate_mut();
+            delegate.set_on_sort(on_sort);
+            delegate.set_on_cell_click(content_cell_click);
+            delegate.set_on_cell_double_click(content_cell_double);
+            delegate.set_on_grid_action(content_grid_action);
+        });
+
+        let query_edit_handler = {
+            let weak_self = cx.entity().downgrade();
+            Rc::new(move |row, col, window: &mut Window, cx: &mut App| {
+                let _ = weak_self.update(cx, |this, cx| {
+                    this.begin_query_cell_edit(row, col, window, cx);
+                });
+            })
+        };
+        let query_grid_action = {
+            let weak_self = cx.entity().downgrade();
+            Rc::new(move |action, window: &mut Window, cx: &mut App| {
+                let _ = weak_self.update(cx, |this, cx| match action {
+                    QueryGridAction::SelectAll => this.select_all_query_result_rows(window, cx),
+                    QueryGridAction::DeleteSelected => {
+                        this.request_delete_query_result_rows(window, cx)
+                    }
+                });
+            })
+        };
+        session.query_result_table.update(cx, |table, _| {
+            let delegate = table.delegate_mut();
+            delegate.set_on_cell_double_click(query_edit_handler);
+            delegate.set_on_grid_action(query_grid_action);
+        });
+
+        let db_sub = cx.subscribe_in(
+            &session.db_select,
+            window,
+            move |this, _, ev: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
+                if let SelectEvent::Confirm(Some(db_name)) = ev {
+                    this.switch_database(db_name.to_string(), window, cx);
+                }
+            },
+        );
+        subscriptions.push(db_sub);
+
+        let filter_enter_sub = cx.subscribe_in(
+            &session.content_filter_value,
+            window,
+            |this, _, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    this.apply_content_filter(window, cx);
+                }
+            },
+        );
+        subscriptions.push(filter_enter_sub);
+
+        let cell_enter_sub = cx.subscribe_in(
+            &session.cell_edit_input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    this.save_inline_cell_edit(false, window, cx);
+                }
+            },
+        );
+        subscriptions.push(cell_enter_sub);
+
+        let query_cell_edit_sub = cx.subscribe_in(
+            &session.query_cell_edit_input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => {
+                    this.commit_query_cell_edit(false, window, cx);
+                }
+                InputEvent::Blur => {
+                    this.commit_query_cell_edit(false, window, cx);
+                }
+                _ => {}
+            },
+        );
+        subscriptions.push(query_cell_edit_sub);
+
+        let content_sub = cx.subscribe_in(
+            &session.content_table,
+            window,
+            move |this, _, ev: &TableEvent, window, cx| match ev {
+                TableEvent::SelectRow(r) => this.on_content_row_click(*r, window, cx),
+                TableEvent::RightClickedRow(Some(r)) => this.on_content_right_click(*r, window, cx),
+                _ => {}
+            },
+        );
+        subscriptions.push(content_sub);
+
+        let struct_sub = cx.subscribe_in(
+            &session.structure_table,
+            window,
+            move |this, _, ev: &TableEvent, window, cx| match ev {
+                TableEvent::SelectRow(r) => {
+                    if let Some(s) = this.session_by_tab_mut(tab_id) {
+                        s.selected_structure_row = Some(*r);
+                    }
+                    cx.notify();
+                }
+                TableEvent::DoubleClickedRow(r) => {
+                    if let Some(s) = this.session_by_tab_mut(tab_id) {
+                        s.selected_structure_row = Some(*r);
+                    }
+                    this.open_edit_selected_column_modal(window, cx);
+                }
+                _ => {}
+            },
+        );
+        subscriptions.push(struct_sub);
+
+        let idx_sub = cx.subscribe_in(
+            &session.index_table,
+            window,
+            move |this, _, ev: &TableEvent, _window, cx| {
+                if let TableEvent::SelectRow(r) = ev {
+                    if let Some(s) = this.session_by_tab_mut(tab_id) {
+                        s.selected_index_row = Some(*r);
+                    }
+                    cx.notify();
+                }
+            },
+        );
+        subscriptions.push(idx_sub);
+
+        let rel_sub = cx.subscribe_in(
+            &session.relation_table,
+            window,
+            move |this, _, ev: &TableEvent, _window, cx| {
+                if let TableEvent::SelectRow(r) = ev {
+                    if let Some(s) = this.session_by_tab_mut(tab_id) {
+                        s.selected_relation_row = Some(*r);
+                    }
+                    cx.notify();
+                }
+            },
+        );
+        subscriptions.push(rel_sub);
+
+        let trg_sub = cx.subscribe_in(
+            &session.trigger_table,
+            window,
+            move |this, _, ev: &TableEvent, _window, cx| {
+                if let TableEvent::SelectRow(r) = ev {
+                    if let Some(s) = this.session_by_tab_mut(tab_id) {
+                        s.selected_trigger_row = Some(*r);
+                    }
+                    cx.notify();
+                }
+            },
+        );
+        subscriptions.push(trg_sub);
+
+        let qres_sub = cx.subscribe_in(
+            &session.query_result_table,
+            window,
+            move |this, _, ev: &TableEvent, window, cx| match ev {
+                TableEvent::SelectRow(r) => this.on_query_result_row_click(*r, window, cx),
+                TableEvent::RightClickedRow(Some(r)) => {
+                    this.on_query_result_right_click(*r, window, cx)
+                }
+                _ => {}
+            },
+        );
+        subscriptions.push(qres_sub);
+
+        for live_filter in [&session.object_filter, &session.console_filter] {
+            subscriptions.push(cx.subscribe_in(
+                live_filter,
+                window,
+                |_this, _, ev: &InputEvent, _w, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        cx.notify();
+                    }
+                },
+            ));
         }
+
+        let qed_sub = cx.subscribe_in(
+            &session.query_editor,
+            window,
+            |this, _, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    this.schedule_save_query_drafts(window, cx);
+                }
+                if matches!(
+                    ev,
+                    InputEvent::PressEnter {
+                        secondary: true,
+                        ..
+                    }
+                ) {
+                    this.run_custom_query(true, window, cx);
+                }
+            },
+        );
+        subscriptions.push(qed_sub);
+        session.subscriptions = subscriptions;
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn move_workspace_session(
+        tab_id: Uuid,
+        session: &mut WorkspaceSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // GPUI Kit's Select search input subscribes to the window that created it.
+        // Recreate these controls with the same committed selections in the new window.
+        let databases: Vec<SharedString> = session.databases.iter().cloned().map(Into::into).collect();
+        let mut filter_columns = vec![t(Msg::CustomWhere)];
+        filter_columns.extend(
+            session.content_columns.iter().cloned().map(SharedString::from),
+        );
+        let filter_ops = filter_ops_localized()
+            .into_iter()
+            .map(|(label, _)| label.into())
+            .collect();
+        for (select, items, searchable) in [
+            (&mut session.db_select, databases, true),
+            (&mut session.filter_col_select, filter_columns, true),
+            (&mut session.filter_op_select, filter_ops, false),
+        ] {
+            let selected = select.read(cx).selected_value().cloned();
+            let index = selected
+                .and_then(|value| items.iter().position(|item| *item == value))
+                .map(IndexPath::new);
+            *select = cx.new(|cx| {
+                SelectState::new(SearchableVec::new(items), index, window, cx).searchable(searchable)
+            });
+        }
+        Self::bind_workspace_session(tab_id, session, window, cx);
     }
 
     pub(crate) fn session_by_tab_mut(&mut self, tab_id: Uuid) -> Option<&mut WorkspaceSession> {
