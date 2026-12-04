@@ -93,20 +93,20 @@ jobs:
       - name: Package with cargo-packager
         run: |
           cargo install cargo-packager --locked --version 0.11.7
-          cargo packager --release --config packaging/packager.toml
-        continue-on-error: true
+          cargo packager --release --config packaging/packager.toml --formats nsis
       - name: Collect Windows artifacts
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if (-not $version) { throw "Could not read workspace version from Cargo.toml" }
           $exe = "target/release/ace.exe"
           if (Test-Path $exe) {
             $portableDir = "artifacts/Ace-$version-windows-x64"
             New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
             Copy-Item $exe "$portableDir/ace.exe"
             Copy-Item LICENSE, NOTICE, README.md "$portableDir/"
-            Compress-Archive -Path "$portableDir/*" -DestinationPath "artifacts/Ace_$version_windows-x64-portable.zip" -Force
+            Compress-Archive -Path "$portableDir/*" -DestinationPath "artifacts/Ace_${version}_windows-x64-portable.zip" -Force
             Remove-Item -Recurse -Force $portableDir
           }
           Get-ChildItem -Recurse target, dist, packaging -Include *.exe, *.msi, *.zip -ErrorAction SilentlyContinue |

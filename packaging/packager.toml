@@ -1,19 +1,14 @@
-# cargo-packager configuration (phase 8)
-[package]
-product_name = "Ace"
+# cargo-packager configuration used by the Release workflow.
+# This file is a packager Config, not a Cargo manifest, so fields stay at the root.
+product-name = "Ace"
 identifier = "com.ace.app"
 version = "0.1.0-preview"
 description = "Cross-platform database management tool"
+license-file = "LICENSE"
 icons = ["assets/icons/ace.ico", "assets/icons/ace.png"]
 binaries = [{ path = "ace", main = true }]
+out-dir = "dist"
 
-[macos]
-dmg = true
-signing_identity = ""
+[nsis]
 
-[windows]
-nsis = true
-
-[linux]
-appimage = true
-deb = true
+[appimage]
