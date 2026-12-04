@@ -1,13 +1,19 @@
 # cargo-packager configuration used by the Release workflow.
 # This file is a packager Config, not a Cargo manifest, so fields stay at the root.
+#
+# `name` must be set: cargo-packager 0.11.7 otherwise calls set_current_dir on this
+# file path (not its parent) and fails with "Not a directory".
+# Paths are relative to this file's directory.
 product-name = "Ace"
+name = "ace"
 identifier = "com.ace.app"
 version = "0.1.0-preview"
 description = "Cross-platform database management tool"
-license-file = "LICENSE"
-icons = ["assets/icons/ace.ico", "assets/icons/ace.png"]
+license-file = "../LICENSE"
+icons = ["../assets/icons/ace.ico", "../assets/icons/ace.png"]
 binaries = [{ path = "ace", main = true }]
-out-dir = "dist"
+binaries-dir = "../target/release"
+out-dir = "../dist"
 
 [nsis]
 
