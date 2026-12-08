@@ -44,17 +44,46 @@ fn start_installer(artifact: &Path) -> Result<(), UpdateError> {
 #[cfg(target_os = "windows")]
 fn windows_install(artifact: &Path) -> Result<(), UpdateError> {
     use std::os::windows::process::CommandExt;
-    const DETACHED: u32 = 0x00000008 | 0x00000200 | 0x08000000;
+    use std::path::PathBuf;
+
+    // CREATE_NO_WINDOW hides the helper console. CREATE_BREAKAWAY_FROM_JOB keeps the
+    // helper alive after Ace exits when it was launched inside a job object.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+
     let exe = std::env::current_exe()?;
-    let installer = artifact.display().to_string();
-    let app = exe.display().to_string();
-    // Wait for this process to exit, run the NSIS installer silently, then relaunch.
+    let helper: PathBuf = artifact
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("install-and-relaunch.cmd");
+    let pid = std::process::id();
     let script = format!(
-        "ping 127.0.0.1 -n 3 > nul & \"{installer}\" /S & start \"\" \"{app}\" {UPDATED_ARG}"
+        concat!(
+            "@echo off\r\n",
+            "setlocal\r\n",
+            ":wait\r\n",
+            "tasklist /FI \"PID eq {pid}\" | find \"{pid}\" >nul\r\n",
+            "if not errorlevel 1 (\r\n",
+            "  timeout /t 1 /nobreak >nul\r\n",
+            "  goto wait\r\n",
+            ")\r\n",
+            "\"{installer}\" /S\r\n",
+            "if errorlevel 1 exit /b 1\r\n",
+            "start \"\" \"{app}\" {updated}\r\n",
+        ),
+        pid = pid,
+        installer = artifact.display(),
+        app = exe.display(),
+        updated = UPDATED_ARG,
     );
+    std::fs::write(&helper, script)
+        .map_err(|err| UpdateError::message(format!("failed to write installer helper: {err}")))?;
     std::process::Command::new("cmd")
-        .args(["/C", &script])
-        .creation_flags(DETACHED)
+        .args(["/C", &helper.to_string_lossy()])
+        .creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|err| UpdateError::message(format!("failed to start installer: {err}")))?;
     Ok(())
