@@ -21,8 +21,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
-pub const DEFAULT_PAGE_SIZE: usize = 100;
-
 /// Inputs for the Sequel Ace Connection screen.
 pub struct ConnectionFormInputs {
     pub name: Entity<InputState>,
@@ -118,6 +116,7 @@ pub struct WorkspaceSession {
     pub content_columns: Vec<String>,
     pub content_raw: Option<QueryResult>,
     pub row_count: Option<u64>,
+    pub row_count_is_estimate: bool,
     pub page_offset: usize,
     pub page_size: usize,
     pub sort_column: Option<String>,
@@ -156,6 +155,33 @@ pub struct WorkspaceSession {
 }
 
 impl WorkspaceSession {
+    pub(crate) fn update_page_row_count(
+        &mut self,
+        exact: Option<u64>,
+        loaded: usize,
+        offset: usize,
+    ) {
+        let estimate = if self.where_clause.is_none() {
+            self.objects
+                .iter()
+                .find(|object| Some(&object.name) == self.selected_table.as_ref())
+                .and_then(|object| object.rows_estimate)
+        } else {
+            None
+        };
+        self.row_count =
+            exact.or_else(|| estimate.map(|count| count.max(offset.saturating_add(loaded) as u64)));
+        self.row_count_is_estimate = exact.is_none() && self.row_count.is_some();
+    }
+
+    pub(crate) fn row_count_label(&self) -> String {
+        match self.row_count {
+            Some(count) if self.row_count_is_estimate => format!("~{count}"),
+            Some(count) => count.to_string(),
+            None => "—".into(),
+        }
+    }
+
     /// Schema (or MySQL database) used for `list_objects`, `table_meta`, and DDL.
     pub fn object_schema(&self) -> &str {
         ace_sql::object_schema(
@@ -546,7 +572,12 @@ pub enum ModalState {
     NewGroup {
         name: Entity<InputState>,
     },
-    Settings,
+    Settings {
+        limit_results: bool,
+        table_row_limit: Option<Entity<InputState>>,
+        error: Option<String>,
+        saved: bool,
+    },
 }
 
 pub fn sorted_variables(map: HashMap<String, String>) -> Vec<(String, String)> {

@@ -48,6 +48,8 @@ impl Default for GeneralSettings {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TableSettings {
+    #[serde(default = "default_limit_results")]
+    pub limit_results: bool,
     pub rows_per_page: usize,
     pub null_display: String,
     pub font_size: f32,
@@ -55,9 +57,25 @@ pub struct TableSettings {
     pub show_row_numbers: bool,
 }
 
+fn default_limit_results() -> bool {
+    true
+}
+
+impl TableSettings {
+    /// Zero disables pagination. Enabled limits always use at least one row.
+    pub fn page_size(&self) -> usize {
+        if self.limit_results {
+            self.rows_per_page.max(1)
+        } else {
+            0
+        }
+    }
+}
+
 impl Default for TableSettings {
     fn default() -> Self {
         Self {
+            limit_results: true,
             rows_per_page: 1000,
             null_display: "NULL".into(),
             font_size: 13.0,
@@ -237,5 +255,18 @@ theme_mode = "system"
         assert_eq!(parsed.general.last_check_at, None);
         assert!(parsed.general.check_for_updates);
         assert_eq!(parsed.appearance.theme_mode, ThemeMode::System);
+        assert!(parsed.table.limit_results);
+        assert_eq!(parsed.table.page_size(), 1000);
+    }
+
+    #[test]
+    fn table_row_limit_roundtrips_enabled_and_disabled_values() {
+        for enabled in [true, false] {
+            let mut settings = AppSettings::default();
+            settings.table.limit_results = enabled;
+            settings.table.rows_per_page = 500;
+            let parsed = AppSettings::from_toml(&settings.to_toml().unwrap()).unwrap();
+            assert_eq!(parsed.table.page_size(), if enabled { 500 } else { 0 });
+        }
     }
 }

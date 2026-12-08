@@ -286,7 +286,7 @@ impl AceApp {
             table: tbl.clone(),
             where_clause: s.where_clause.clone(),
             order_by: Self::order_clause(s),
-            total_count: if s.content_raw.is_some() {
+            total_count: if s.content_raw.is_some() && !s.row_count_is_estimate {
                 s.row_count
             } else {
                 None

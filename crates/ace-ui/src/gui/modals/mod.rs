@@ -20,11 +20,11 @@ use gpui_kit::*;
 impl AceApp {
     pub(crate) fn render_modal_overlay(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let p = Palette::for_app(cx);
-        if matches!(self.modal, Some(ModalState::Settings)) {
+        if matches!(self.modal, Some(ModalState::Settings { .. })) {
             let card = self.render_settings_modal(window, p, cx);
             return Some(modal_backdrop(card, cx));
         }

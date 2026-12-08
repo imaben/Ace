@@ -566,8 +566,16 @@ pub async fn fetch_table_page(
     order_by: Option<&str>,
     where_clause: Option<&str>,
 ) -> AceResult<TablePageData> {
-    let raw_result = conn
-        .fetch_page(
+    let raw_result = if limit == 0 {
+        let mut sql = conn.dialect().select_all_sql(database, table, where_clause);
+        if let Some(order) = order_by.filter(|order| !order.trim().is_empty()) {
+            sql.push_str(" ORDER BY ");
+            sql.push_str(order);
+        }
+        conn.execute(&sql, QueryOptions::default(), CancelToken::new())
+            .await?
+    } else {
+        conn.fetch_page(
             database,
             table,
             where_clause,
@@ -576,11 +584,16 @@ pub async fn fetch_table_page(
             offset,
             CancelToken::new(),
         )
-        .await?;
-    let total_count = conn
-        .count_rows(database, table, where_clause, CancelToken::new())
-        .await
-        .ok();
+        .await?
+    };
+    // A short page determines the exact end without scanning the whole table.
+    // An empty page after a nonzero offset only gives an upper bound.
+    let loaded = raw_result.rows.len();
+    let total_count = if limit == 0 || (loaded < limit && (offset == 0 || loaded > 0)) {
+        Some(offset.saturating_add(loaded) as u64)
+    } else {
+        None
+    };
     let columns: Vec<String> = raw_result.columns.iter().map(|c| c.name.clone()).collect();
     let cells: Vec<Vec<GridCell>> = raw_result
         .rows
@@ -844,10 +857,7 @@ pub async fn run_sql_multi(conn: &Arc<dyn Connection>, sql: &str) -> AceResult<M
     let results = conn
         .execute_many(
             &statements,
-            QueryOptions {
-                max_rows: Some(2000),
-                ..Default::default()
-            },
+            QueryOptions::default(),
             CancelToken::new(),
         )
         .await?;
@@ -1063,6 +1073,74 @@ pub fn query_result_to_cells(res: &QueryResult) -> (Vec<String>, Vec<Vec<GridCel
         .map(|r| r.iter().map(GridCell::from_value).collect())
         .collect();
     (cols, rows)
+}
+
+#[cfg(test)]
+mod query_limit_tests {
+    use super::*;
+    use ace_core::Value;
+
+    #[tokio::test]
+    async fn custom_sql_returns_all_rows_and_respects_explicit_limit() {
+        let info = ConnectionInfo {
+            database: Some(":memory:".into()),
+            ..Default::default()
+        };
+        let conn: Arc<dyn Connection> =
+            Arc::new(ace_sqlite::SqliteConnection::connect(&info).await.unwrap());
+        run_sql_multi(&conn, "CREATE TABLE sample (id INTEGER); WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<2501) INSERT INTO sample SELECT n FROM numbers;").await.unwrap();
+        let result = run_sql_multi(&conn, "SELECT * FROM sample ORDER BY id")
+            .await
+            .unwrap();
+        assert_eq!(result.results[0].rows.len(), 2501);
+        let limited = run_sql_multi(&conn, "SELECT * FROM sample ORDER BY id LIMIT 3")
+            .await
+            .unwrap();
+        assert_eq!(limited.results[0].rows.len(), 3);
+
+        let console = ConsoleLog::new();
+        let conn: Arc<dyn Connection> = Arc::new(LoggedConnection::new(
+            conn,
+            console.clone(),
+            "main".into(),
+            None,
+        ));
+        let page = fetch_table_page(&conn, "main", "sample", 3, 3, Some("id"), None)
+            .await
+            .unwrap();
+        assert_eq!(page.raw_result.rows.len(), 3);
+        assert_eq!(page.raw_result.rows[0][0], Value::I64(4));
+        assert_eq!(page.total_count, None);
+        assert_eq!(
+            console.len(),
+            1,
+            "a page should only execute its limited SELECT"
+        );
+        assert!(!console.as_text().to_uppercase().contains("COUNT("));
+        let tail = fetch_table_page(&conn, "main", "sample", 1000, 2000, Some("id"), None)
+            .await
+            .unwrap();
+        assert_eq!(tail.total_count, Some(2501));
+        let empty = fetch_table_page(&conn, "main", "sample", 1000, 3000, None, None)
+            .await
+            .unwrap();
+        assert_eq!(empty.total_count, None);
+        let all = fetch_table_page(
+            &conn,
+            "main",
+            "sample",
+            0,
+            0,
+            Some("id DESC"),
+            Some("id > 2"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(all.raw_result.rows.len(), 2499);
+        assert_eq!(all.raw_result.rows[0][0], Value::I64(2501));
+        assert_eq!(all.total_count, Some(2499));
+        assert!(!console.as_text().to_uppercase().contains("COUNT("));
+    }
 }
 
 #[cfg(test)]

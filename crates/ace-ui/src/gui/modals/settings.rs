@@ -1,9 +1,12 @@
+use crate::gui::root::new_input;
+use crate::gui::state::ModalState;
 use crate::gui::{design::tokens, root::AceApp, theme::Palette};
 use crate::i18n::{t, t_str, tf, Locale, Msg};
 use ace_core::ThemeMode;
 use ace_update::{UpdatePhase, UpdateStatus};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, Selectable as _, Sizable as _};
@@ -14,8 +17,8 @@ const HEADER_HEIGHT: Pixels = px(52.);
 
 impl AceApp {
     pub(crate) fn render_settings_modal(
-        &self,
-        window: &Window,
+        &mut self,
+        window: &mut Window,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -24,6 +27,112 @@ impl AceApp {
         let update = ace_update::Updater::global().map(|u| u.status());
         let language = &settings.general.language;
         let theme_mode = settings.appearance.theme_mode;
+        if let Some(ModalState::Settings {
+            table_row_limit, ..
+        }) = &mut self.modal
+        {
+            if table_row_limit.is_none() {
+                let input = new_input(
+                    window,
+                    cx,
+                    settings.table.rows_per_page.to_string(),
+                    "1000",
+                    false,
+                );
+                self._modal_subscriptions.push(cx.subscribe_in(
+                    &input,
+                    window,
+                    |this, _, event: &InputEvent, _, cx| match event {
+                        InputEvent::PressEnter { .. } => this.save_table_row_limit(cx),
+                        InputEvent::Change => {
+                            if let Some(ModalState::Settings { error, saved, .. }) = &mut this.modal
+                            {
+                                *error = None;
+                                *saved = false;
+                            }
+                            cx.notify();
+                        }
+                        _ => {}
+                    },
+                ));
+                *table_row_limit = Some(input);
+            }
+        }
+        let query = match &self.modal {
+            Some(ModalState::Settings {
+                limit_results,
+                table_row_limit: Some(input),
+                error,
+                saved,
+            }) => section(Msg::SettingsTables, p, |card| {
+                card.child(preference_row(
+                    Msg::LimitTableResults,
+                    Switch::new("limit-table-results")
+                        .checked(*limit_results)
+                        .color(p.accent)
+                        .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                            if let Some(ModalState::Settings {
+                                limit_results,
+                                saved,
+                                ..
+                            }) = &mut this.modal
+                            {
+                                *limit_results = *checked;
+                                *saved = false;
+                            }
+                            cx.notify();
+                        })),
+                    p,
+                ))
+                .child(divider(p))
+                .child(preference_row(
+                    Msg::TableRowLimit,
+                    h_flex()
+                        .gap(space.sm)
+                        .child(
+                            div()
+                                .w(px(108.))
+                                .child(Input::new(input).small().disabled(!*limit_results)),
+                        )
+                        .child(
+                            Button::new("save-query-row-limit")
+                                .small()
+                                .label(t(Msg::Save))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.save_table_row_limit(cx)),
+                                ),
+                        ),
+                    p,
+                ))
+                .child(
+                    div()
+                        .pb(space.sm)
+                        .text_xs()
+                        .text_color(p.text_muted)
+                        .child(t(Msg::TableRowLimitHint)),
+                )
+                .when_some(error.as_ref(), |card, error| {
+                    card.child(
+                        div()
+                            .pb(space.sm)
+                            .text_xs()
+                            .text_color(p.danger)
+                            .child(error.clone()),
+                    )
+                })
+                .when(*saved, |card| {
+                    card.child(
+                        div()
+                            .pb(space.sm)
+                            .text_xs()
+                            .text_color(p.success)
+                            .child(t(Msg::TableRowLimitSaved)),
+                    )
+                })
+            })
+            .into_any_element(),
+            _ => div().into_any_element(),
+        };
 
         let theme_choices = choices(
             "theme",
@@ -104,6 +213,7 @@ impl AceApp {
             .max_h(window.viewport_size().height - HEADER_HEIGHT - space.xl * 2. - px(2.))
             .overflow_y_scrollbar()
             .child(general)
+            .child(query)
             .child(updates)
             .child(about_section(p));
 

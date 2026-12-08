@@ -26,6 +26,10 @@ impl AceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let page_size = ace_store::load_settings()
+            .unwrap_or_default()
+            .table
+            .page_size();
         let tab_id = self.active_tab().id;
         let Some(s) = self.active_tab_mut().session.as_mut() else {
             return;
@@ -35,11 +39,18 @@ impl AceApp {
         };
         let conn = s.conn.clone();
         let db = s.object_schema().to_string();
-        let limit = s.page_size;
+        let offset = if page_size == 0 || page_size != s.page_size {
+            0
+        } else {
+            offset
+        };
+        s.page_size = page_size;
+        let limit = page_size;
         let order = Self::order_clause(s);
         let where_clause = s.where_clause.clone();
         let sort_col = s.sort_column.clone();
         let sort_desc = s.sort_desc;
+        s.table_load_seq = s.table_load_seq.wrapping_add(1);
         let seq = s.table_load_seq;
         s.loading
             .begin(LoadingScope::Content, t_str(Msg::LoadingRows));
@@ -75,7 +86,7 @@ impl AceApp {
                         Ok(page) => {
                             let loaded = page.cells.len();
                             s.content_columns = page.columns.clone();
-                            s.row_count = page.total_count;
+                            s.update_page_row_count(page.total_count, page.cells.len(), offset);
                             s.content_raw = Some(page.raw_result);
                             s.content_table.update(cx, |t, cx| {
                                 t.clear_selection(cx);
@@ -97,7 +108,7 @@ impl AceApp {
                                     ("table", &table_name),
                                     ("start", &start.to_string()),
                                     ("end", &end.to_string()),
-                                    ("total", &s.row_count.unwrap_or(0).to_string()),
+                                    ("total", &s.row_count_label()),
                                 ],
                             );
                         }
@@ -209,18 +220,6 @@ impl AceApp {
         }
         if let Some(s) = self.active_tab_mut().session.as_mut() {
             s.where_clause = None;
-            s.page_offset = 0;
-        }
-        self.load_content_page(0, window, cx);
-    }
-
-    pub(crate) fn cycle_page_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(s) = self.active_tab_mut().session.as_mut() {
-            s.page_size = match s.page_size {
-                100 => 500,
-                500 => 1000,
-                _ => 100,
-            };
             s.page_offset = 0;
         }
         self.load_content_page(0, window, cx);

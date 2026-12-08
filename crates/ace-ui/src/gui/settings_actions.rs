@@ -7,7 +7,55 @@ use gpui_kit::*;
 
 impl AceApp {
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
-        self.modal = Some(ModalState::Settings);
+        self._modal_subscriptions.clear();
+        self.modal = Some(ModalState::Settings {
+            limit_results: ace_store::load_settings()
+                .unwrap_or_default()
+                .table
+                .limit_results,
+            table_row_limit: None,
+            error: None,
+            saved: false,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn save_table_row_limit(&mut self, cx: &mut Context<Self>) {
+        let Some(ModalState::Settings {
+            limit_results,
+            table_row_limit: Some(input),
+            error,
+            saved,
+        }) = &mut self.modal
+        else {
+            return;
+        };
+        *saved = false;
+        let value = input.read(cx).value().to_string();
+        let limit = value
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|limit| *limit > 0);
+        match limit {
+            Some(limit) => {
+                let result = ace_store::load_settings().and_then(|mut settings| {
+                    settings.table.limit_results = *limit_results;
+                    settings.table.rows_per_page = limit;
+                    ace_store::save_settings(&settings)
+                });
+                match result {
+                    Ok(()) => {
+                        *error = None;
+                        *saved = true;
+                    }
+                    Err(err) => *error = Some(err.to_string()),
+                }
+            }
+            None => {
+                *error = Some(crate::i18n::t_str(crate::i18n::Msg::TableRowLimitInvalid).into())
+            }
+        }
         cx.notify();
     }
 

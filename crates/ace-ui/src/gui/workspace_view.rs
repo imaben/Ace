@@ -1056,9 +1056,9 @@ impl AceApp {
         let offset = session.page_offset;
         let page = session.page_size;
         let loaded = session.content_table.read(cx).delegate().row_count();
-        let total = session.row_count.unwrap_or(loaded as u64) as usize;
-        let has_prev = offset > 0;
-        let has_next = offset + loaded < total;
+        let total = session.row_count_label();
+        let has_prev = page > 0 && offset > 0;
+        let has_next = page > 0 && loaded == page;
         let has_filter = session.where_clause.is_some();
         let content_loading = session.loading.content();
         let selected_rows = session
@@ -1306,10 +1306,14 @@ impl AceApp {
                         Button::new("cnt-limit")
                             .ghost()
                             .xsmall()
-                            .label(tf(Msg::LimitPage, &[("page", &page.to_string())]))
-                            .tooltip(t(Msg::CyclePageSize))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.cycle_page_size(window, cx);
+                            .label(if page == 0 {
+                                t(Msg::UnlimitedRows)
+                            } else {
+                                tf(Msg::LimitPage, &[("page", &page.to_string())]).into()
+                            })
+                            .tooltip(t(Msg::SettingsTitle))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_settings(cx);
                             })),
                     )
                     .child(div().w(px(1.)).h(px(14.)).bg(p.hairline))
@@ -1575,10 +1579,7 @@ impl AceApp {
         let is_sqlite = session.info.engine == ace_core::EngineKind::Sqlite;
         let create_sql = meta.create_sql.clone().unwrap_or_else(|| "—".into());
         let create_sql_copy = create_sql.clone();
-        let row_count_text = session
-            .row_count
-            .map(|n| n.to_string())
-            .unwrap_or_else(|| "—".into());
+        let row_count_text = session.row_count_label();
 
         let content = div()
             .size_full()

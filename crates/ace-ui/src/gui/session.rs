@@ -12,7 +12,7 @@ use crate::gui::runtime::{
 use crate::gui::sql_complete::{ColumnHint, SchemaCatalog, SqlCompletionProvider};
 use crate::gui::sql_highlight::sql_highlighter_factory;
 use crate::gui::state::{
-    LoadingScope, LoadingTracker, QueryDrawerTab, WorkspaceSession, DEFAULT_PAGE_SIZE,
+    LoadingScope, LoadingTracker, QueryDrawerTab, WorkspaceSession,
 };
 use crate::gui::window_tabs::{snapshot_for_duplicate, DuplicateTabSnapshot};
 use crate::i18n::{filter_ops_localized, t, t_str, tf, Msg};
@@ -564,8 +564,9 @@ impl AceApp {
             content_columns: Vec::new(),
             content_raw: None,
             row_count: None,
+            row_count_is_estimate: false,
             page_offset: 0,
-            page_size: DEFAULT_PAGE_SIZE,
+            page_size: ace_store::load_settings().unwrap_or_default().table.page_size(),
             sort_column: None,
             sort_desc: false,
             where_clause: None,
@@ -1264,13 +1265,21 @@ impl AceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let page_size = ace_store::load_settings()
+            .unwrap_or_default()
+            .table
+            .page_size();
         let Some(session) = self.session_by_tab_mut(tab_id) else {
             return;
         };
+        session.page_size = page_size;
         let conn = session.conn.clone();
         let db = session.object_schema().to_string();
-        let page_size = session.page_size;
         session.selected_table = Some(table.clone());
+        session.table_meta = None;
+        session.triggers.clear();
+        session.row_count = None;
+        session.row_count_is_estimate = false;
         session.page_offset = 0;
         session.sort_column = None;
         session.sort_desc = false;
@@ -1298,27 +1307,10 @@ impl AceApp {
         let tbl_b = table.clone();
         let conn_a = conn.clone();
         let db_a = db.clone();
+        let metadata_table = table.clone();
+        let metadata_schema = db.clone();
 
         cx.spawn_in(window, async move |this, cx| {
-            let struct_res = tokio_rt()
-                .spawn(async move { fetch_structure(&conn_a, &db_a, &tbl_a).await })
-                .await
-                .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
-
-            // Apply structure immediately as soon as it arrives while rows continue loading.
-            this.update_in(cx, |this, window, cx| {
-                if let Some(s) = this.session_by_tab_mut(tab_id) {
-                    s.loading.end(LoadingScope::Structure);
-                    if s.table_load_seq == seq {
-                        if let Ok((meta, triggers)) = struct_res {
-                            apply_structure_to_session(s, meta, triggers, window, cx);
-                        }
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-
             let content_res = tokio_rt()
                 .spawn(async move {
                     fetch_table_page(&conn, &db, &tbl_b, page_size, 0, None, None).await
@@ -1336,7 +1328,7 @@ impl AceApp {
                     match content_res {
                         Ok(page) => {
                             s.content_columns = page.columns.clone();
-                            s.row_count = page.total_count;
+                            s.update_page_row_count(page.total_count, page.cells.len(), 0);
                             s.content_raw = Some(page.raw_result);
                             let mut filter_items: Vec<SharedString> = vec![t(Msg::CustomWhere)];
                             filter_items.extend(page.columns.iter().cloned().map(Into::into));
@@ -1355,12 +1347,32 @@ impl AceApp {
                                 &[
                                     ("db", &s.current_db),
                                     ("table", &table),
-                                    ("count", &s.row_count.unwrap_or(0).to_string()),
+                                    ("count", &s.row_count_label()),
                                 ],
                             );
                         }
                         Err(e) => {
                             s.status = tf(Msg::ContentError, &[("error", &e.to_string())]);
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+            let struct_res = tokio_rt()
+                .spawn(async move { fetch_structure(&conn_a, &db_a, &tbl_a).await })
+                .await
+                .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
+
+            // Load metadata after displaying the first page.
+            this.update_in(cx, |this, window, cx| {
+                if let Some(s) = this.session_by_tab_mut(tab_id) {
+                    s.loading.end(LoadingScope::Structure);
+                    if s.selected_table.as_deref() == Some(metadata_table.as_str())
+                        && s.object_schema() == metadata_schema
+                    {
+                        if let Ok((meta, triggers)) = struct_res {
+                            apply_structure_to_session(s, meta, triggers, window, cx);
                         }
                     }
                 }
