@@ -11,6 +11,11 @@ commits already record it; this file does not invent past release dates.
 
 ## [Unreleased]
 
+### Changed
+
+- Refreshed the English and Chinese READMEs in a release-oriented layout, with
+  real macOS screenshots of the connection, content, structure, and query views.
+
 ### Added
 
 - Open-source project files: English and Chinese READMEs, contributor and
