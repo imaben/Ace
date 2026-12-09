@@ -39,6 +39,8 @@ Open [GitHub Releases](https://github.com/imaben/Ace/releases), expand **Assets*
 > [!NOTE]
 > The current public version is **0.1.0**. Windows and macOS may show an unsigned-app security prompt on first launch. The release workflow attaches minisign signatures used by in-app update verification.
 
+Ace aims to be a tool again in the traditional sense: open it and get to work, without piling on concepts or unrelated features. The UI stays restrained, the footprint stays light, and attention stays on connecting, browsing, and querying—the things you actually do every day. Professional, and clean enough.
+
 ## Why Ace
 
 - **Native desktop UI.** Built with [GPUI Kit](https://crates.io/crates/gpui-kit) — not a WebView, Electron, or Tauri shell.

@@ -39,6 +39,8 @@
 > [!NOTE]
 > 当前公开版本为 **0.1.0**。Windows / macOS 首次启动时系统可能弹出未签名安全提示；发布流程会为应用内更新附带 minisign 签名校验。
 
+Ace 想做回传统意义上的工具：打开就能干活，不堆概念、不塞无关功能。界面保持克制，体积保持轻量，把注意力留给连接、浏览、查询这些真正每天要用的事——专业，且够干净。
+
 ## 为什么选 Ace
 
 - **原生桌面体验。** 基于 [GPUI Kit](https://crates.io/crates/gpui-kit)，不是 WebView / Electron / Tauri。
