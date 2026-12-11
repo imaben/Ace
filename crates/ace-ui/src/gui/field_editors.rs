@@ -64,12 +64,11 @@ pub fn detect_field_editor_mode(value: &Value, column_type: Option<&str>) -> Fie
 
     if let Value::String(s) = value {
         let trimmed = s.trim();
-        if (trimmed.starts_with('{') && trimmed.ends_with('}'))
-            || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+        if ((trimmed.starts_with('{') && trimmed.ends_with('}'))
+            || (trimmed.starts_with('[') && trimmed.ends_with(']')))
+            && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
         {
-            if serde_json::from_str::<serde_json::Value>(trimmed).is_ok() {
-                return FieldEditorMode::Json;
-            }
+            return FieldEditorMode::Json;
         }
         if looks_like_geometry_text(trimmed) {
             return FieldEditorMode::Geometry;
@@ -378,7 +377,7 @@ pub fn parse_hex_input(raw: &str) -> Result<Vec<u8>, String> {
         }
     }
 
-    if clean.len() % 2 != 0 {
+    if !clean.len().is_multiple_of(2) {
         return Err("Hex input must contain an even number of hex digits".into());
     }
     hex::decode(&clean).map_err(|e| e.to_string())
@@ -925,7 +924,7 @@ pub fn extract_geometry_from_value(
             let trimmed = s.trim();
             // PostGIS often returns hex-encoded EWKB strings (e.g. `0101000020E6100000...`).
             if trimmed.len() >= 18
-                && trimmed.len() % 2 == 0
+                && trimmed.len().is_multiple_of(2)
                 && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
             {
                 if let Ok(raw) = hex::decode(trimmed) {
