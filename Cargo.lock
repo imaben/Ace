@@ -227,6 +227,7 @@ dependencies = [
  "chrono",
  "futures",
  "parking_lot",
+ "serde_json",
  "tokio",
  "tokio-postgres",
  "tracing",
@@ -5612,6 +5613,8 @@ dependencies = [
  "chrono",
  "fallible-iterator 0.2.0",
  "postgres-protocol",
+ "serde_core",
+ "serde_json",
  "uuid",
 ]
 

@@ -376,7 +376,17 @@ pub async fn connect_session(
     let objects = if current_schema.is_empty() {
         Vec::new()
     } else {
-        conn.list_objects(&current_schema).await.unwrap_or_default()
+        match conn.list_objects(&current_schema).await {
+            Ok(objects) => objects,
+            Err(e) => {
+                tracing::warn!(
+                    schema = %current_schema,
+                    error = %e,
+                    "failed to list objects after connect"
+                );
+                Vec::new()
+            }
+        }
     };
 
     let status = match &server_info {

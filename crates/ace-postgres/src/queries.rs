@@ -7,7 +7,11 @@
 pub const DEFAULT_SCHEMA: &str = "public";
 
 /// Lists tables and views in a single schema (`$1`).
-pub const LIST_OBJECTS_SQL: &str = "SELECT table_name::text, table_type::text FROM information_schema.tables                  WHERE table_schema = $1 ORDER BY 1";
+///
+/// Uses `pg_catalog` instead of `information_schema.tables` because KingbaseES
+/// V008 can fail `information_schema.tables` with a generic "db error" while
+/// `pg_class` / `pg_namespace` still work (verified against live Kingbase).
+pub const LIST_OBJECTS_SQL: &str = "SELECT c.relname::text,                  CASE c.relkind                    WHEN 'v' THEN 'VIEW'                    WHEN 'm' THEN 'MATERIALIZED VIEW'                    ELSE 'BASE TABLE'                  END                  FROM pg_catalog.pg_class c                  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace                  WHERE n.nspname = $1                    AND c.relkind IN ('r', 'p', 'v', 'm')                    AND NOT c.relispartition                  ORDER BY 1";
 
 /// Describes columns of a table in schema `$1` named `$2`.
 ///
@@ -32,7 +36,9 @@ mod tests {
 
     #[test]
     fn catalog_queries_bind_schema_not_database_name() {
-        assert!(LIST_OBJECTS_SQL.contains("table_schema = $1"));
+        assert!(LIST_OBJECTS_SQL.contains("n.nspname = $1"));
+        assert!(LIST_OBJECTS_SQL.contains("pg_catalog.pg_class"));
+        assert!(!LIST_OBJECTS_SQL.contains("information_schema.tables"));
         assert!(!LIST_OBJECTS_SQL.contains("datname"));
         assert!(!LIST_OBJECTS_SQL.contains("current_database"));
         assert!(TABLE_COLUMNS_SQL.contains("table_schema = $1"));

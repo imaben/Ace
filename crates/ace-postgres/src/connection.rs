@@ -5,7 +5,7 @@ use ace_driver::query::{CancelToken, QueryOptions};
 use ace_driver::result::{QueryResult, ResultColumn, StreamingQueryResult};
 use ace_driver::Connection;
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use chrono::{DateTime, Duration as ChronoDuration, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use futures::stream;
 use std::collections::HashMap;
 use std::error::Error as StdError;
@@ -143,6 +143,70 @@ impl<'a> FromSql<'a> for AnyNull {
 
     fn accepts(_: &Type) -> bool {
         true
+    }
+}
+
+/// Raw binary payload for types tokio-postgres does not map (Kingbase extensions).
+struct RawCell(Vec<u8>);
+
+impl<'a> FromSql<'a> for RawCell {
+    fn from_sql(_: &Type, raw: &'a [u8]) -> Result<Self, Box<dyn StdError + Sync + Send>> {
+        Ok(RawCell(raw.to_vec()))
+    }
+
+    fn accepts(_: &Type) -> bool {
+        true
+    }
+}
+
+fn pg_epoch_date() -> NaiveDate {
+    // PostgreSQL / Kingbase binary date & timestamp epoch.
+    NaiveDate::from_ymd_opt(2000, 1, 1).expect("epoch")
+}
+
+fn pg_timestamp_micros_to_naive(micros: i64) -> Option<NaiveDateTime> {
+    pg_epoch_date()
+        .and_hms_opt(0, 0, 0)?
+        .checked_add_signed(ChronoDuration::microseconds(micros))
+}
+
+fn pg_date_days_to_naive(days: i32) -> Option<NaiveDate> {
+    pg_epoch_date().checked_add_signed(ChronoDuration::days(i64::from(days)))
+}
+
+fn pg_time_micros_to_naive(micros: i64) -> Option<NaiveTime> {
+    let micros = u64::try_from(micros).ok()?;
+    let secs = (micros / 1_000_000) as u32;
+    let nanos = ((micros % 1_000_000) * 1000) as u32;
+    let hours = secs / 3600;
+    let mins = (secs % 3600) / 60;
+    let secs = secs % 60;
+    NaiveTime::from_hms_nano_opt(hours, mins, secs, nanos)
+}
+
+/// Decode Kingbase / alternate-OID types by type name using PG binary layouts.
+fn decode_raw_by_typename(type_name: &str, raw: &[u8]) -> Option<Value> {
+    match type_name {
+        "tinyint" | "int1" | "byteint" if raw.len() == 1 => {
+            Some(Value::I64(i64::from(i8::from_be_bytes([raw[0]]))))
+        }
+        "datetime" | "timestamp" | "timestamptz" if raw.len() == 8 => {
+            let micros = i64::from_be_bytes(raw.try_into().ok()?);
+            pg_timestamp_micros_to_naive(micros).map(Value::DateTime)
+        }
+        "date" if raw.len() == 4 => {
+            let days = i32::from_be_bytes(raw.try_into().ok()?);
+            pg_date_days_to_naive(days).map(Value::Date)
+        }
+        "time" if raw.len() == 8 => {
+            let micros = i64::from_be_bytes(raw.try_into().ok()?);
+            pg_time_micros_to_naive(micros).map(Value::Time)
+        }
+        "longtext" | "mediumtext" | "tinytext" | "clob" => match String::from_utf8(raw.to_vec()) {
+            Ok(s) => Some(Value::String(s)),
+            Err(_) => Some(Value::Bytes(raw.to_vec())),
+        },
+        _ => None,
     }
 }
 
@@ -304,8 +368,24 @@ fn decode_cell(row: &Row, idx: usize) -> DecodedCell {
     if let Ok(v) = row.try_get::<_, Uuid>(idx) {
         return DecodedCell::Value(Value::String(v.to_string()));
     }
+    if let Ok(v) = row.try_get::<_, serde_json::Value>(idx) {
+        return DecodedCell::Value(Value::Json(v));
+    }
     if let Ok(v) = row.try_get::<_, Vec<u8>>(idx) {
         return DecodedCell::Value(Value::Bytes(v));
+    }
+
+    // Kingbase advertises MySQL-compatible types (tinyint/datetime/longtext, …)
+    // with non-Postgres OIDs; decode by type name + standard PG binary layout.
+    if let Ok(RawCell(raw)) = row.try_get::<_, RawCell>(idx) {
+        let type_name = row
+            .columns()
+            .get(idx)
+            .map(|c| c.type_().name())
+            .unwrap_or("");
+        if let Some(v) = decode_raw_by_typename(type_name, &raw) {
+            return DecodedCell::Value(v);
+        }
     }
 
     DecodedCell::Unknown
@@ -490,7 +570,7 @@ impl Connection for PostgresConnection {
         let rows = client
             .query(LIST_OBJECTS_SQL, &[&schema])
             .await
-            .map_err(|e| AceError::Query(e.to_string()))?;
+            .map_err(|e| map_pg_error("list objects", e))?;
         Ok(rows
             .iter()
             .map(|r| {
@@ -803,9 +883,31 @@ impl Connection for PostgresConnection {
 #[cfg(test)]
 mod tests {
     use super::{
-        cell_optional_text, cell_text, cell_u64, format_pg_interval, process_info_from_cells,
-        PgCell, PgInterval,
+        cell_optional_text, cell_text, cell_u64, decode_raw_by_typename, format_pg_interval,
+        process_info_from_cells, PgCell, PgInterval,
     };
+    use ace_core::Value;
+
+    #[test]
+    fn decodes_kingbase_tinyint_and_datetime_bytes() {
+        assert_eq!(
+            decode_raw_by_typename("tinyint", &[1]),
+            Some(Value::I64(1))
+        );
+        assert_eq!(
+            decode_raw_by_typename("tinyint", &[0xFF]),
+            Some(Value::I64(-1))
+        );
+        // Live Kingbase sample: 2025-08-04 09:25:55
+        let dt = decode_raw_by_typename(
+            "datetime",
+            &807614755000000i64.to_be_bytes(),
+        );
+        assert_eq!(
+            dt.map(|v| v.to_string()).as_deref(),
+            Some("2025-08-04 09:25:55")
+        );
+    }
 
     #[test]
     fn formats_time_only_interval_like_postgres() {
