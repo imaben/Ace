@@ -636,11 +636,13 @@ impl AceApp {
                 let _ = weak_self.update(cx, |this, cx| match action {
                     QueryGridAction::SelectAll => this.select_all_content_rows(window, cx),
                     QueryGridAction::DeleteSelected => this.request_delete_content_rows(window, cx),
+                    QueryGridAction::EditSelectedRows => this.open_edit_row_modal(window, cx),
                 });
             })
         };
         session.content_table.update(cx, |table, _| {
             let delegate = table.delegate_mut();
+            delegate.set_allow_row_edit(true);
             delegate.set_on_sort(on_sort);
             delegate.set_on_cell_click(content_cell_click);
             delegate.set_on_cell_double_click(content_cell_double);
@@ -663,6 +665,7 @@ impl AceApp {
                     QueryGridAction::DeleteSelected => {
                         this.request_delete_query_result_rows(window, cx)
                     }
+                    QueryGridAction::EditSelectedRows => {}
                 });
             })
         };

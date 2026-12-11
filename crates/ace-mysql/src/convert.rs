@@ -42,13 +42,29 @@ pub fn column_meta(col: &Column) -> ResultColumn {
 }
 
 pub fn row_to_values(row: Row) -> Vec<Value> {
-    let cols = row.columns_ref().len();
-    let mut out = Vec::with_capacity(cols);
-    for i in 0..cols {
+    let cols = row.columns_ref();
+    let mut out = Vec::with_capacity(cols.len());
+    for i in 0..cols.len() {
+        let col_type = cols[i].column_type();
         let v: Option<Mv> = row.get(i);
-        out.push(mysql_value_to_ace(v.unwrap_or(Mv::NULL)));
+        out.push(mysql_value_to_ace_typed(v.unwrap_or(Mv::NULL), col_type));
     }
     out
+}
+
+fn mysql_value_to_ace_typed(v: Mv, col_type: mysql_async::consts::ColumnType) -> Value {
+    use mysql_async::consts::ColumnType;
+    match (&v, col_type) {
+        (Mv::Bytes(b), ColumnType::MYSQL_TYPE_GEOMETRY) => Value::Bytes(b.clone()),
+        (Mv::Bytes(b), ColumnType::MYSQL_TYPE_JSON) => {
+            if let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(b) {
+                Value::Json(parsed)
+            } else {
+                mysql_value_to_ace(v)
+            }
+        }
+        _ => mysql_value_to_ace(v),
+    }
 }
 
 pub fn mysql_value_to_ace(v: Mv) -> Value {

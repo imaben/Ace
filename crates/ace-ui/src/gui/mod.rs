@@ -9,6 +9,7 @@ mod ddl_form;
 mod ddl_messages;
 pub mod design;
 mod favorites;
+pub mod field_editors;
 pub mod loading;
 pub mod modals;
 mod query_edit;

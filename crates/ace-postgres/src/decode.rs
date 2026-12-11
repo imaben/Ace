@@ -432,6 +432,67 @@ pub(crate) fn decode_raw_by_typename(type_name: &str, raw: &[u8]) -> Option<Valu
         "bytea" | "blob" | "longblob" | "mediumblob" | "tinyblob" | "varbinary" | "binary" => {
             Some(Value::Bytes(raw.to_vec()))
         }
+        "geometry" | "geography" => Some(text_like_value(raw)),
+        "point" if raw.len() == 16 => {
+            let x = f64::from_be_bytes(raw[0..8].try_into().ok()?);
+            let y = f64::from_be_bytes(raw[8..16].try_into().ok()?);
+            Some(Value::String(format!("({x},{y})")))
+        }
+        "box" if raw.len() == 32 => {
+            let x1 = f64::from_be_bytes(raw[0..8].try_into().ok()?);
+            let y1 = f64::from_be_bytes(raw[8..16].try_into().ok()?);
+            let x2 = f64::from_be_bytes(raw[16..24].try_into().ok()?);
+            let y2 = f64::from_be_bytes(raw[24..32].try_into().ok()?);
+            Some(Value::String(format!("({x1},{y1}),({x2},{y2})")))
+        }
+        "circle" if raw.len() == 24 => {
+            let x = f64::from_be_bytes(raw[0..8].try_into().ok()?);
+            let y = f64::from_be_bytes(raw[8..16].try_into().ok()?);
+            let r = f64::from_be_bytes(raw[16..24].try_into().ok()?);
+            Some(Value::String(format!("<({x},{y}),{r}>")))
+        }
+        "lseg" if raw.len() == 32 => {
+            let x1 = f64::from_be_bytes(raw[0..8].try_into().ok()?);
+            let y1 = f64::from_be_bytes(raw[8..16].try_into().ok()?);
+            let x2 = f64::from_be_bytes(raw[16..24].try_into().ok()?);
+            let y2 = f64::from_be_bytes(raw[24..32].try_into().ok()?);
+            Some(Value::String(format!("[({x1},{y1}),({x2},{y2})]")))
+        }
+        "polygon" if raw.len() >= 4 => {
+            let n = i32::from_be_bytes(raw[0..4].try_into().ok()?);
+            if n >= 0 && raw.len() == 4 + (n as usize) * 16 {
+                let mut pts = Vec::with_capacity(n as usize);
+                for i in 0..(n as usize) {
+                    let off = 4 + i * 16;
+                    let x = f64::from_be_bytes(raw[off..off + 8].try_into().ok()?);
+                    let y = f64::from_be_bytes(raw[off + 8..off + 16].try_into().ok()?);
+                    pts.push(format!("({x},{y})"));
+                }
+                Some(Value::String(format!("({})", pts.join(","))))
+            } else {
+                None
+            }
+        }
+        "path" if raw.len() >= 5 => {
+            let closed = raw[0] != 0;
+            let n = i32::from_be_bytes(raw[1..5].try_into().ok()?);
+            if n >= 0 && raw.len() == 5 + (n as usize) * 16 {
+                let mut pts = Vec::with_capacity(n as usize);
+                for i in 0..(n as usize) {
+                    let off = 5 + i * 16;
+                    let x = f64::from_be_bytes(raw[off..off + 8].try_into().ok()?);
+                    let y = f64::from_be_bytes(raw[off + 8..off + 16].try_into().ok()?);
+                    pts.push(format!("({x},{y})"));
+                }
+                if closed {
+                    Some(Value::String(format!("({})", pts.join(","))))
+                } else {
+                    Some(Value::String(format!("[{}]", pts.join(","))))
+                }
+            } else {
+                None
+            }
+        }
         // Kingbase byte-oriented string types share text/varchar wire bytes.
         "varcharbyte" | "bpcharbyte" | "longtext" | "mediumtext" | "tinytext" | "clob"
         | "name" => Some(text_like_value(raw)),

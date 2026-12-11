@@ -3,6 +3,7 @@
 use crate::gui::console::ConsoleLog;
 use crate::gui::data_grid::{AceGridDelegate, GridCell};
 use crate::gui::ddl_form::SelectOption;
+use crate::gui::field_editors::{FieldEditorMode, ImageStorageKind};
 use crate::gui::sql_complete::SchemaCatalog;
 use crate::views::MainViewTab;
 use ace_core::{ConnectionInfo, ConnectionMethod, EngineKind, TimeZoneMode};
@@ -12,7 +13,7 @@ use ace_driver::meta::{
 use ace_driver::result::QueryResult;
 use ace_driver::Connection;
 use ace_io::ExportFormat;
-use ace_sql::{ColumnSpec, DdlCatalog};
+use ace_sql::{CellWriteValue, ColumnSpec, DdlCatalog};
 use gpui_kit::component::input::{EditorState, InputState, TextareaState};
 use gpui_kit::component::select::{SearchableVec, SelectState};
 use gpui_kit::component::table::TableState;
@@ -431,6 +432,73 @@ pub enum NoticeTone {
     Error,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HexEditSubMode {
+    HexEdit,
+    HexDump,
+    Base64,
+    Utf8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonViewMode {
+    Source,
+    Tree,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeometryEditFormat {
+    Wkt,
+    GeoJson,
+}
+
+pub struct FieldEditorState {
+    pub row: usize,
+    pub col: usize,
+    pub column_name: String,
+    pub column_type: Option<String>,
+    pub mode: FieldEditorMode,
+    pub is_null: bool,
+    pub textarea: Entity<TextareaState>,
+    pub json_view: JsonViewMode,
+    pub raw_bytes: Vec<u8>,
+    pub hex_view: HexEditSubMode,
+    pub image_storage: ImageStorageKind,
+    pub image_cache: Option<Arc<gpui_kit::Image>>,
+    pub geom_format: GeometryEditFormat,
+    pub geom_srid: Entity<InputState>,
+    pub error: Option<String>,
+    pub notice: Option<String>,
+    pub return_to_row: Option<Box<RowEditorModalState>>,
+}
+
+pub struct RowEditorField {
+    pub col_index: usize,
+    pub name: String,
+    pub data_type: String,
+    pub primary_key: bool,
+    pub nullable: bool,
+    pub auto_increment: bool,
+    pub editor_mode: FieldEditorMode,
+    pub original: Option<CellWriteValue>,
+    pub input: Entity<InputState>,
+    pub rich_value: Option<CellWriteValue>,
+    pub is_null: bool,
+    pub modified: bool,
+    pub initial_input_text: String,
+    pub initial_is_null: bool,
+}
+
+pub struct RowEditorModalState {
+    pub table: String,
+    pub row_indexes: Vec<usize>,
+    pub page_offset: usize,
+    pub filter_input: Entity<InputState>,
+    pub fields: Vec<RowEditorField>,
+    pub show_sql_preview: bool,
+    pub error: Option<String>,
+}
+
 pub enum ModalState {
     Confirm {
         title: String,
@@ -456,13 +524,8 @@ pub enum ModalState {
         message: String,
         tone: NoticeTone,
     },
-    FieldEditor {
-        row: usize,
-        col: usize,
-        column_name: String,
-        is_null: bool,
-        textarea: Entity<TextareaState>,
-    },
+    FieldEditor(Box<FieldEditorState>),
+    EditRow(Box<RowEditorModalState>),
     InsertRow {
         table: String,
         columns: Vec<String>,

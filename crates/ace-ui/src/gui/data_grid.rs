@@ -2,7 +2,7 @@
 
 use crate::gui::design::CONTROL_SIZE;
 use crate::gui::theme::Palette;
-use crate::i18n::{t, Msg};
+use crate::i18n::{t, tf, Msg};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{Column, ColumnSort, TableDelegate, TableState};
@@ -59,6 +59,7 @@ pub type QueryGridActionHandler = Rc<dyn Fn(QueryGridAction, &mut Window, &mut A
 pub enum QueryGridAction {
     SelectAll,
     DeleteSelected,
+    EditSelectedRows,
 }
 
 pub struct AceGridDelegate {
@@ -74,6 +75,7 @@ pub struct AceGridDelegate {
     editing_cell: Option<(usize, usize)>,
     edit_input: Option<Entity<InputState>>,
     multi_select: bool,
+    allow_row_edit: bool,
     selected_rows: BTreeSet<usize>,
     selection_anchor: Option<usize>,
 }
@@ -93,6 +95,7 @@ impl AceGridDelegate {
             editing_cell: None,
             edit_input: None,
             multi_select: false,
+            allow_row_edit: false,
             selected_rows: BTreeSet::new(),
             selection_anchor: None,
         }
@@ -105,6 +108,10 @@ impl AceGridDelegate {
     pub fn with_row_multi_select(mut self) -> Self {
         self.multi_select = true;
         self
+    }
+
+    pub fn set_allow_row_edit(&mut self, allow: bool) {
+        self.allow_row_edit = allow;
     }
 
     pub fn set_on_cell_click(&mut self, handler: CellDoubleClickHandler) {
@@ -397,7 +404,25 @@ impl TableDelegate for AceGridDelegate {
         };
         self.select_row_if_not_selected(row_ix);
         cx.notify();
-        let can_delete = !self.selected_rows.is_empty();
+        let selected_count = self.selected_rows.len();
+        let can_delete = selected_count > 0;
+        let menu = if self.allow_row_edit && can_delete {
+            let edit = handler.clone();
+            let edit_label: SharedString = if selected_count > 1 {
+                tf(
+                    Msg::BatchEditRowsEllipsis,
+                    &[("count", &selected_count.to_string())],
+                )
+                .into()
+            } else {
+                t(Msg::EditRowEllipsis)
+            };
+            menu.item(PopupMenuItem::new(edit_label).on_click(move |_, window, cx| {
+                edit(QueryGridAction::EditSelectedRows, window, cx);
+            }))
+        } else {
+            menu
+        };
         let select_all = handler.clone();
         let delete = handler;
         menu.item(

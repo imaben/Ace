@@ -1067,13 +1067,20 @@ impl AceApp {
             .delegate()
             .selected_row_count();
 
-        let selected_cell_label = session.selected_cell.and_then(|(r, c)| {
+        let selected_cell_info = session.selected_cell.and_then(|(r, c)| {
             let col_name = session.content_columns.get(c)?;
-            Some(tf(
-                Msg::RowColumn,
-                &[("row", &(offset + r + 1).to_string()), ("column", col_name)],
+            let val = Self::raw_cell_value(session, r, c, cx);
+            let col_ty = Self::column_type_for(session, c);
+            let mode = crate::gui::field_editors::detect_field_editor_mode(&val, col_ty.as_deref());
+            Some((
+                tf(
+                    Msg::RowColumn,
+                    &[("row", &(offset + r + 1).to_string()), ("column", col_name)],
+                ),
+                mode,
             ))
         });
+        let can_edit_rows = selected_rows > 0 || session.selected_cell.is_some();
 
         v_flex()
             .size_full()
@@ -1154,7 +1161,22 @@ impl AceApp {
                 )),
             )
             // Inline Cell Inspector / Editor bar (appears when a cell is selected — full width!)
-            .when_some(selected_cell_label, |el, label| {
+            .when_some(selected_cell_info, |el, (label, mode)| {
+                let (expand_icon, badge) = match mode {
+                    crate::gui::field_editors::FieldEditorMode::Json => {
+                        (Lucide::Braces, Some("JSON"))
+                    }
+                    crate::gui::field_editors::FieldEditorMode::Hex => {
+                        (Lucide::Binary, Some("BLOB"))
+                    }
+                    crate::gui::field_editors::FieldEditorMode::Image => {
+                        (Lucide::Image, Some("IMG"))
+                    }
+                    crate::gui::field_editors::FieldEditorMode::Geometry => {
+                        (Lucide::MapPin, Some("GEOM"))
+                    }
+                    crate::gui::field_editors::FieldEditorMode::Text => (Lucide::Maximize2, None),
+                };
                 el.child(
                     h_flex()
                         .h(px(34.))
@@ -1176,6 +1198,19 @@ impl AceApp {
                                 .text_color(p.text_secondary)
                                 .child(label),
                         )
+                        .when_some(badge, |el, tag| {
+                            el.child(
+                                Button::new("cell-mode-badge")
+                                    .outline()
+                                    .xsmall()
+                                    .icon(Icon::new(expand_icon).size(px(11.)))
+                                    .label(tag)
+                                    .tooltip(t(Msg::OpenFieldEditor))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_selected_cell_editor(window, cx);
+                                    })),
+                            )
+                        })
                         .child(
                             div().flex_1().min_w(px(140.)).child(
                                 Input::new(&session.cell_edit_input).with_size(CONTROL_SIZE),
@@ -1204,10 +1239,20 @@ impl AceApp {
                             Button::new("cell-expand")
                                 .ghost()
                                 .xsmall()
-                                .icon(Icon::new(Lucide::Maximize2).size(px(12.)))
-                                .tooltip(t(Msg::OpenMultilineFieldEditor))
+                                .icon(Icon::new(expand_icon).size(px(12.)))
+                                .tooltip(t(Msg::OpenFieldEditor))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.open_selected_cell_editor(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("cell-edit-row")
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::new(Lucide::Pencil).size(px(12.)))
+                                .tooltip(t(Msg::EditRow))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_edit_row_modal(window, cx);
                                 })),
                         )
                         .child(
@@ -1241,6 +1286,26 @@ impl AceApp {
                             .tooltip(t(Msg::InsertRow))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_insert_row_modal(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("cnt-edit-row")
+                            .ghost()
+                            .xsmall()
+                            .disabled(!can_edit_rows)
+                            .icon(Icon::new(Lucide::Pencil).size(px(12.)))
+                            .label(if selected_rows > 1 {
+                                t(Msg::BatchEditRows)
+                            } else {
+                                t(Msg::EditRow)
+                            })
+                            .tooltip(if selected_rows > 1 {
+                                t(Msg::BatchEditRows)
+                            } else {
+                                t(Msg::EditRow)
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_edit_row_modal(window, cx);
                             })),
                     )
                     .child(

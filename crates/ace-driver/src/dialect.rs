@@ -155,6 +155,31 @@ impl Dialect for PostgresDialect {
         format!("'{}'", value.replace('\'', "''"))
     }
 
+    fn format_value(&self, value: &Value) -> String {
+        match value {
+            Value::Null => "NULL".into(),
+            Value::Bool(b) => if *b { "TRUE" } else { "FALSE" }.into(),
+            Value::I64(v) => v.to_string(),
+            Value::U64(v) => v.to_string(),
+            Value::F64(v) => {
+                if v.is_finite() {
+                    v.to_string()
+                } else {
+                    "NULL".into()
+                }
+            }
+            Value::String(s) => self.quote_string(s),
+            Value::Bytes(b) => {
+                let hex: String = b.iter().map(|byte| format!("{byte:02x}")).collect();
+                format!("'\\x{hex}'::bytea")
+            }
+            Value::Date(d) => format!("'{d}'"),
+            Value::Time(t) => format!("'{t}'"),
+            Value::DateTime(dt) => format!("'{}'", dt.format("%Y-%m-%d %H:%M:%S%.f")),
+            Value::Json(j) => self.quote_string(&j.to_string()),
+        }
+    }
+
     fn show_databases_sql(&self) -> String {
         "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY 1".into()
     }
@@ -215,6 +240,31 @@ impl Dialect for SqliteDialect {
 
     fn quote_string(&self, value: &str) -> String {
         format!("'{}'", value.replace('\'', "''"))
+    }
+
+    fn format_value(&self, value: &Value) -> String {
+        match value {
+            Value::Null => "NULL".into(),
+            Value::Bool(b) => if *b { "1" } else { "0" }.into(),
+            Value::I64(v) => v.to_string(),
+            Value::U64(v) => v.to_string(),
+            Value::F64(v) => {
+                if v.is_finite() {
+                    v.to_string()
+                } else {
+                    "NULL".into()
+                }
+            }
+            Value::String(s) => self.quote_string(s),
+            Value::Bytes(b) => {
+                let hex: String = b.iter().map(|byte| format!("{byte:02X}")).collect();
+                format!("X'{hex}'")
+            }
+            Value::Date(d) => format!("'{d}'"),
+            Value::Time(t) => format!("'{t}'"),
+            Value::DateTime(dt) => format!("'{}'", dt.format("%Y-%m-%d %H:%M:%S%.f")),
+            Value::Json(j) => self.quote_string(&j.to_string()),
+        }
     }
 
     fn qualified_name(&self, _database: Option<&str>, table: &str) -> String {

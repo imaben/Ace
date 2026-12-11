@@ -273,11 +273,20 @@ impl AceApp {
     }
 
     pub(crate) fn close_modal(&mut self, cx: &mut Context<Self>) {
-        if let Some(ModalState::ConfirmQueryUpdate {
-            row, col, original, ..
-        }) = self.modal.take()
-        {
-            self.restore_query_cell(row, col, original, cx);
+        match self.modal.take() {
+            Some(ModalState::ConfirmQueryUpdate {
+                row, col, original, ..
+            }) => {
+                self.restore_query_cell(row, col, original, cx);
+            }
+            Some(ModalState::FieldEditor(mut editor)) => {
+                if let Some(parent_row) = editor.return_to_row.take() {
+                    self.modal = Some(ModalState::EditRow(parent_row));
+                    cx.notify();
+                    return;
+                }
+            }
+            _ => {}
         }
         self.modal = None;
         self._modal_subscriptions.clear();
