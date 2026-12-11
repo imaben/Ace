@@ -7,7 +7,7 @@
 product-name = "Ace"
 name = "ace"
 identifier = "com.ace.app"
-version = "0.1.0"
+version = "0.1.1"
 description = "Cross-platform database management tool"
 license-file = "../LICENSE"
 icons = ["../assets/icons/ace.ico", "../assets/icons/ace.png"]

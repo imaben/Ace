@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Ace is in early development (version `0.1.0` in the tree, with no tagged
+Ace is in early development (version `0.1.1` in the tree, with no tagged
 GitHub Release at the time this policy was written). Security fixes will be
 applied on the default branch. There is no separate long-term support release.
 
