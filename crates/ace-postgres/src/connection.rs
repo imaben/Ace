@@ -5,11 +5,15 @@ use ace_driver::query::{CancelToken, QueryOptions};
 use ace_driver::result::{QueryResult, ResultColumn, StreamingQueryResult};
 use ace_driver::Connection;
 use async_trait::async_trait;
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use futures::stream;
 use std::collections::HashMap;
+use std::error::Error as StdError;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::Mutex;
+use tokio_postgres::types::{FromSql, Type};
 use tokio_postgres::{Client, Config, NoTls, Row};
 use uuid::Uuid;
 
@@ -129,23 +133,216 @@ enum PgCell {
     Bool(bool),
 }
 
+/// Accepts every Postgres type so we can detect SQL NULL before typed decoding.
+struct AnyNull;
+
+impl<'a> FromSql<'a> for AnyNull {
+    fn from_sql(_: &Type, _: &'a [u8]) -> Result<Self, Box<dyn StdError + Sync + Send>> {
+        Ok(AnyNull)
+    }
+
+    fn accepts(_: &Type) -> bool {
+        true
+    }
+}
+
+/// Postgres/Kingbase `interval` binary: int64 us + int32 days + int32 months.
+#[derive(Debug, Clone, Copy)]
+struct PgInterval {
+    microseconds: i64,
+    days: i32,
+    months: i32,
+}
+
+impl<'a> FromSql<'a> for PgInterval {
+    fn from_sql(_: &Type, raw: &'a [u8]) -> Result<Self, Box<dyn StdError + Sync + Send>> {
+        if raw.len() != 16 {
+            return Err("invalid interval length".into());
+        }
+        let microseconds = i64::from_be_bytes(raw[0..8].try_into()?);
+        let days = i32::from_be_bytes(raw[8..12].try_into()?);
+        let months = i32::from_be_bytes(raw[12..16].try_into()?);
+        Ok(PgInterval {
+            microseconds,
+            days,
+            months,
+        })
+    }
+
+    fn accepts(ty: &Type) -> bool {
+        // Prefer name so Kingbase forks with remapped OIDs still work.
+        ty.name() == "interval" || *ty == Type::INTERVAL
+    }
+}
+
+/// `inet`/`cidr` by type name for Kingbase compatibility.
+#[derive(Debug, Clone)]
+struct PgInet(IpAddr);
+
+impl<'a> FromSql<'a> for PgInet {
+    fn from_sql(ty: &Type, raw: &'a [u8]) -> Result<Self, Box<dyn StdError + Sync + Send>> {
+        IpAddr::from_sql(ty, raw).map(PgInet).or_else(|_| {
+            // When OID differs, still decode with the standard inet binary layout.
+            IpAddr::from_sql(&Type::INET, raw).map(PgInet)
+        })
+    }
+
+    fn accepts(ty: &Type) -> bool {
+        matches!(ty.name(), "inet" | "cidr") || *ty == Type::INET || *ty == Type::CIDR
+    }
+}
+
+fn format_pg_interval(interval: PgInterval) -> String {
+    let mut months = interval.months;
+    let mut days = interval.days;
+    let mut us = interval.microseconds;
+    let negative = months < 0 || days < 0 || us < 0;
+    if negative {
+        months = months.saturating_neg();
+        days = days.saturating_neg();
+        us = us.saturating_neg();
+    }
+
+    let years = months / 12;
+    months %= 12;
+
+    let mut parts = Vec::new();
+    if years != 0 {
+        parts.push(format!(
+            "{years} year{}",
+            if years == 1 { "" } else { "s" }
+        ));
+    }
+    if months != 0 {
+        parts.push(format!(
+            "{months} mon{}",
+            if months == 1 { "" } else { "s" }
+        ));
+    }
+    if days != 0 {
+        parts.push(format!("{days} day{}", if days == 1 { "" } else { "s" }));
+    }
+
+    let hours = us / 3_600_000_000;
+    us %= 3_600_000_000;
+    let mins = us / 60_000_000;
+    us %= 60_000_000;
+    let secs = us / 1_000_000;
+    let micros = (us % 1_000_000).unsigned_abs();
+
+    if hours != 0 || mins != 0 || secs != 0 || micros != 0 || parts.is_empty() {
+        if micros != 0 {
+            parts.push(format!(
+                "{hours:02}:{mins:02}:{secs:02}.{micros:06}"
+            ));
+        } else {
+            parts.push(format!("{hours:02}:{mins:02}:{secs:02}"));
+        }
+    }
+
+    let body = parts.join(" ");
+    if negative {
+        format!("-{body}")
+    } else {
+        body
+    }
+}
+
+enum DecodedCell {
+    Null,
+    Value(Value),
+    Unknown,
+}
+
+fn decode_cell(row: &Row, idx: usize) -> DecodedCell {
+    if let Ok(None) = row.try_get::<_, Option<AnyNull>>(idx) {
+        return DecodedCell::Null;
+    }
+
+    if let Ok(v) = row.try_get::<_, String>(idx) {
+        return DecodedCell::Value(Value::String(v));
+    }
+    if let Ok(v) = row.try_get::<_, bool>(idx) {
+        return DecodedCell::Value(Value::Bool(v));
+    }
+    if let Ok(v) = row.try_get::<_, i64>(idx) {
+        return DecodedCell::Value(Value::I64(v));
+    }
+    if let Ok(v) = row.try_get::<_, i32>(idx) {
+        return DecodedCell::Value(Value::I64(i64::from(v)));
+    }
+    if let Ok(v) = row.try_get::<_, i16>(idx) {
+        return DecodedCell::Value(Value::I64(i64::from(v)));
+    }
+    if let Ok(v) = row.try_get::<_, u32>(idx) {
+        return DecodedCell::Value(Value::U64(u64::from(v)));
+    }
+    if let Ok(v) = row.try_get::<_, f64>(idx) {
+        return DecodedCell::Value(Value::F64(v));
+    }
+    if let Ok(v) = row.try_get::<_, f32>(idx) {
+        return DecodedCell::Value(Value::F64(f64::from(v)));
+    }
+    if let Ok(v) = row.try_get::<_, NaiveDateTime>(idx) {
+        return DecodedCell::Value(Value::DateTime(v));
+    }
+    if let Ok(v) = row.try_get::<_, DateTime<Utc>>(idx) {
+        return DecodedCell::Value(Value::DateTime(v.naive_utc()));
+    }
+    if let Ok(v) = row.try_get::<_, NaiveDate>(idx) {
+        return DecodedCell::Value(Value::Date(v));
+    }
+    if let Ok(v) = row.try_get::<_, NaiveTime>(idx) {
+        return DecodedCell::Value(Value::Time(v));
+    }
+    if let Ok(v) = row.try_get::<_, PgInet>(idx) {
+        return DecodedCell::Value(Value::String(v.0.to_string()));
+    }
+    if let Ok(v) = row.try_get::<_, PgInterval>(idx) {
+        return DecodedCell::Value(Value::String(format_pg_interval(v)));
+    }
+    if let Ok(v) = row.try_get::<_, Uuid>(idx) {
+        return DecodedCell::Value(Value::String(v.to_string()));
+    }
+    if let Ok(v) = row.try_get::<_, Vec<u8>>(idx) {
+        return DecodedCell::Value(Value::Bytes(v));
+    }
+
+    DecodedCell::Unknown
+}
+
+fn cell_value(row: &Row, idx: usize) -> Value {
+    match decode_cell(row, idx) {
+        DecodedCell::Null => Value::Null,
+        DecodedCell::Value(v) => v,
+        DecodedCell::Unknown => {
+            let type_name = row
+                .columns()
+                .get(idx)
+                .map(|c| c.type_().name())
+                .unwrap_or("unknown");
+            Value::String(format!("<{type_name}>"))
+        }
+    }
+}
+
 fn read_cell(row: &Row, idx: usize) -> PgCell {
-    if let Ok(v) = row.try_get::<_, Option<String>>(idx) {
-        return v.map(PgCell::Text).unwrap_or(PgCell::Null);
+    match decode_cell(row, idx) {
+        DecodedCell::Null => PgCell::Null,
+        DecodedCell::Unknown => PgCell::Missing,
+        DecodedCell::Value(Value::Bool(b)) => PgCell::Bool(b),
+        DecodedCell::Value(Value::I64(n)) => PgCell::I64(n),
+        DecodedCell::Value(Value::U64(n)) => {
+            if n <= i64::MAX as u64 {
+                PgCell::I64(n as i64)
+            } else {
+                PgCell::Text(n.to_string())
+            }
+        }
+        DecodedCell::Value(Value::F64(n)) => PgCell::F64(n),
+        DecodedCell::Value(Value::String(s)) => PgCell::Text(s),
+        DecodedCell::Value(other) => PgCell::Text(other.to_string()),
     }
-    if let Ok(v) = row.try_get::<_, Option<i64>>(idx) {
-        return v.map(PgCell::I64).unwrap_or(PgCell::Null);
-    }
-    if let Ok(v) = row.try_get::<_, Option<i32>>(idx) {
-        return v.map(|n| PgCell::I64(i64::from(n))).unwrap_or(PgCell::Null);
-    }
-    if let Ok(v) = row.try_get::<_, Option<f64>>(idx) {
-        return v.map(PgCell::F64).unwrap_or(PgCell::Null);
-    }
-    if let Ok(v) = row.try_get::<_, Option<bool>>(idx) {
-        return v.map(PgCell::Bool).unwrap_or(PgCell::Null);
-    }
-    PgCell::Missing
 }
 
 fn cell_text(cell: &PgCell) -> String {
@@ -215,39 +412,7 @@ fn process_info_from_row(row: &Row) -> ProcessInfo {
 }
 
 fn row_values(row: &Row) -> Vec<Value> {
-    let mut out = Vec::with_capacity(row.len());
-    for i in 0..row.len() {
-        if let Ok(v) = row.try_get::<_, Option<String>>(i) {
-            out.push(match v {
-                None => Value::Null,
-                Some(s) => Value::String(s),
-            });
-            continue;
-        }
-        if let Ok(v) = row.try_get::<_, Option<i64>>(i) {
-            out.push(match v {
-                None => Value::Null,
-                Some(n) => Value::I64(n),
-            });
-            continue;
-        }
-        if let Ok(v) = row.try_get::<_, Option<f64>>(i) {
-            out.push(match v {
-                None => Value::Null,
-                Some(n) => Value::F64(n),
-            });
-            continue;
-        }
-        if let Ok(v) = row.try_get::<_, Option<bool>>(i) {
-            out.push(match v {
-                None => Value::Null,
-                Some(b) => Value::Bool(b),
-            });
-            continue;
-        }
-        out.push(Value::String(format!("<col {i}>")));
-    }
-    out
+    (0..row.len()).map(|i| cell_value(row, i)).collect()
 }
 
 #[async_trait]
@@ -637,7 +802,30 @@ impl Connection for PostgresConnection {
 
 #[cfg(test)]
 mod tests {
-    use super::{cell_optional_text, cell_text, cell_u64, process_info_from_cells, PgCell};
+    use super::{
+        cell_optional_text, cell_text, cell_u64, format_pg_interval, process_info_from_cells,
+        PgCell, PgInterval,
+    };
+
+    #[test]
+    fn formats_time_only_interval_like_postgres() {
+        let s = format_pg_interval(PgInterval {
+            microseconds: 74_597_056,
+            days: 0,
+            months: 0,
+        });
+        assert_eq!(s, "00:01:14.597056");
+    }
+
+    #[test]
+    fn formats_negative_and_day_interval() {
+        let s = format_pg_interval(PgInterval {
+            microseconds: -3_600_000_000,
+            days: -2,
+            months: 0,
+        });
+        assert_eq!(s, "-2 days 01:00:00");
+    }
 
     #[test]
     fn process_list_cells_tolerate_null_usename_and_int8_pid() {
