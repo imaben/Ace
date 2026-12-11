@@ -14,8 +14,6 @@ ace-driver = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 futures = { workspace = true }
-mysql_async = { version = "0.34", default-features = false, features = ["minimal-rust", "rustls-tls"] }
-serde = { workspace = true }
-thiserror = { workspace = true }
+mysql_async = { version = "0.36", default-features = false, features = ["minimal-rust", "rustls-tls", "ring"] }
 tokio = { workspace = true }
 uuid = { workspace = true }

@@ -29,7 +29,6 @@ tracing = { workspace = true }
 anyhow = { workspace = true }
 parking_lot = { workspace = true }
 directories = { workspace = true }
-rfd = { workspace = true }
 # Latest GPUI Kit (bundles GPUI + components + assets)
 gpui-kit = "0.10.0"
 sys-locale = { workspace = true }

@@ -460,29 +460,26 @@ impl AceApp {
             .or_else(|| self.last_export_dir.clone().filter(|p| p.is_dir()))
             .unwrap_or_else(default_export_dir);
 
-        let dialog = rfd::FileDialog::new()
-            .set_file_name(&file_name)
-            .set_directory(&dir)
-            .set_title(t_str(Msg::Export))
-            .add_filter("SQL", &["sql"])
-            .add_filter("CSV", &["csv"])
-            .add_filter("JSON", &["json"])
-            .add_filter("XML", &["xml"])
-            .add_filter("HTML", &["html", "htm"]);
-
-        let Some(picked) = dialog.save_file() else {
-            return;
-        };
-        if let Some(parent) = picked.parent().filter(|p| p.is_dir()) {
-            self.last_export_dir = Some(parent.to_path_buf());
-        }
-        if let Some(new_fmt) = export_format_from_ext(picked.extension()) {
-            if let Some(ModalState::Export { format, .. }) = self.modal.as_mut() {
-                *format = new_fmt;
-            }
-        }
-        set_input_val(&path_ent, picked.to_string_lossy().into_owned(), window, cx);
-        cx.notify();
+        let receiver = cx.prompt_for_new_path(&dir, Some(&file_name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(picked))) = receiver.await else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                if let Some(parent) = picked.parent().filter(|p| p.is_dir()) {
+                    this.last_export_dir = Some(parent.to_path_buf());
+                }
+                if let Some(new_fmt) = export_format_from_ext(picked.extension()) {
+                    if let Some(ModalState::Export { format, .. }) = this.modal.as_mut() {
+                        *format = new_fmt;
+                    }
+                }
+                set_input_val(&path_ent, picked.to_string_lossy().into_owned(), window, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn remember_export_dir(&mut self, path: &str) {
@@ -701,41 +698,29 @@ impl AceApp {
             Some(ModalState::ImportSql { path, .. }) => path.clone(),
             _ => return,
         };
-        let current = expand_home(&read_input_val(&path_ent, cx));
-        let current_path = PathBuf::from(&current);
-        let file_name = current_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .map(|s| s.to_string())
-            .filter(|s| !s.is_empty());
-        let dir = if current_path.is_dir() {
-            Some(current_path.clone())
-        } else {
-            current_path
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty() && p.is_dir())
-                .map(|p| p.to_path_buf())
-        }
-        .or_else(|| self.last_export_dir.clone().filter(|p| p.is_dir()))
-        .unwrap_or_else(default_export_dir);
-
-        let mut dialog = rfd::FileDialog::new()
-            .set_directory(&dir)
-            .set_title(t_str(Msg::ImportSqlFile))
-            .add_filter("SQL", &["sql"])
-            .add_filter("All files", &["*"]);
-        if let Some(name) = file_name.as_deref() {
-            dialog = dialog.set_file_name(name);
-        }
-
-        let Some(picked) = dialog.pick_file() else {
-            return;
-        };
-        if let Some(parent) = picked.parent().filter(|p| p.is_dir()) {
-            self.last_export_dir = Some(parent.to_path_buf());
-        }
-        set_input_val(&path_ent, picked.to_string_lossy().into_owned(), window, cx);
-        cx.notify();
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(t(Msg::ImportSqlFile)),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(mut paths))) = receiver.await else {
+                return;
+            };
+            let Some(picked) = paths.pop() else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                if let Some(parent) = picked.parent().filter(|p| p.is_dir()) {
+                    this.last_export_dir = Some(parent.to_path_buf());
+                }
+                set_input_val(&path_ent, picked.to_string_lossy().into_owned(), window, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn commit_import_sql(&mut self, window: &mut Window, cx: &mut Context<Self>) {

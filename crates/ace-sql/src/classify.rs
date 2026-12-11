@@ -1,16 +1,31 @@
 use ace_driver::query::StatementKind;
-use regex::Regex;
-use std::sync::OnceLock;
+
+fn skip_ws_and_comments(mut s: &str) -> &str {
+    loop {
+        s = s.trim_start();
+        if let Some(rest) = s.strip_prefix("/*") {
+            match rest.find("*/") {
+                Some(end) => s = &rest[end + 2..],
+                None => return "",
+            }
+        } else if s.starts_with("--") || s.starts_with('#') {
+            match s.find('\n') {
+                Some(nl) => s = &s[nl + 1..],
+                None => return "",
+            }
+        } else {
+            return s;
+        }
+    }
+}
 
 fn first_keyword(sql: &str) -> String {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| {
-        Regex::new(r"(?is)^\s*(?:/\*.*?\*/\s*|--[^\n]*\n\s*|#.*\n\s*)*([a-zA-Z]+)").unwrap()
-    });
-    re.captures(sql)
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str().to_uppercase())
-        .unwrap_or_default()
+    let s = skip_ws_and_comments(sql);
+    let end = s
+        .bytes()
+        .take_while(|b| b.is_ascii_alphabetic())
+        .count();
+    s[..end].to_ascii_uppercase()
 }
 
 pub fn classify_sql(sql: &str) -> StatementKind {
@@ -61,74 +76,180 @@ pub fn updatable_select_table(sql: &str) -> Result<TableRef, String> {
         return Err("Cannot update: CTE / WITH queries are not safely updatable".into());
     }
 
-    let upper = sql.to_uppercase();
-    if contains_sql_keyword(&upper, "JOIN") {
+    if contains_sql_keyword(sql, "JOIN") {
         return Err("Cannot update: JOIN queries are not safely updatable".into());
     }
     for kw in ["UNION", "INTERSECT", "EXCEPT"] {
-        if contains_sql_keyword(&upper, kw) {
+        if contains_sql_keyword(sql, kw) {
             return Err(format!(
                 "Cannot update: queries with {kw} are not safely updatable"
             ));
         }
     }
-    if contains_sql_keyword(&upper, "GROUP") && upper.contains("GROUP BY") {
+    if contains_sql_keyword(sql, "GROUP") && contains_sql_keyword(sql, "BY") {
         return Err("Cannot update: aggregated / GROUP BY results are not safely updatable".into());
     }
-    if contains_sql_keyword(&upper, "HAVING") {
+    if contains_sql_keyword(sql, "HAVING") {
         return Err("Cannot update: queries with HAVING are not safely updatable".into());
     }
-    if contains_sql_keyword(&upper, "OVER") {
+    if contains_sql_keyword(sql, "OVER") {
         return Err("Cannot update: window-function results are not safely updatable".into());
     }
 
-    static FROM_KW: OnceLock<Regex> = OnceLock::new();
-    let from_kw = FROM_KW.get_or_init(|| Regex::new(r"(?is)\bFROM\s+").unwrap());
-    let from_match = from_kw
-        .find(sql)
+    let after_from = find_after_from(sql)
         .ok_or_else(|| "Cannot update: could not determine the target table".to_string())?;
-    let after_from = sql[from_match.end()..].trim_start();
     if after_from.starts_with('(') {
         return Err("Cannot update: FROM-subquery results are not safely updatable".into());
     }
 
-    static TABLE_RE: OnceLock<Regex> = OnceLock::new();
-    let table_re = TABLE_RE.get_or_init(|| {
-        Regex::new(
-            r#"(?is)^(?:((?:`[^`]+`|"[^"]+"|\[[^\]]+\]|[A-Za-z_][A-Za-z0-9_$]*))\s*\.\s*)?((?:`[^`]+`|"[^"]+"|\[[^\]]+\]|[A-Za-z_][A-Za-z0-9_$]*))"#,
-        )
-        .unwrap()
-    });
-    let caps = table_re
-        .captures(after_from)
+    let (first_tok, mut rest) = parse_ident_token(after_from)
         .ok_or_else(|| "Cannot update: could not determine the target table".to_string())?;
-
-    let database = caps.get(1).map(|m| unquote_ident(m.as_str()));
-    let table = unquote_ident(caps.get(2).map(|m| m.as_str()).unwrap_or_default());
+    let (database, table) = {
+        let trimmed = rest.trim_start();
+        if let Some(after_dot) = trimmed.strip_prefix('.') {
+            let after_dot = after_dot.trim_start();
+            let (second_tok, after_second) = parse_ident_token(after_dot)
+                .ok_or_else(|| "Cannot update: could not determine the target table".to_string())?;
+            rest = after_second;
+            (Some(unquote_ident(first_tok)), unquote_ident(second_tok))
+        } else {
+            (None, unquote_ident(first_tok))
+        }
+    };
     if table.is_empty() {
         return Err("Cannot update: could not determine the target table".into());
     }
 
     // Reject comma-style multi-table FROM (FROM a, b).
-    let after_table = &after_from[caps.get(0).unwrap().end()..];
-    if starts_with_comma_table(after_table) {
+    if starts_with_comma_table(rest) {
         return Err("Cannot update: multi-table FROM clauses are not safely updatable".into());
     }
 
     Ok(TableRef { database, table })
 }
 
-fn contains_sql_keyword(upper_sql: &str, keyword: &str) -> bool {
-    static CACHE: OnceLock<std::sync::Mutex<Vec<(String, Regex)>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(Vec::new()));
-    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, re)) = guard.iter().find(|(k, _)| k == keyword) {
-        return re.is_match(upper_sql);
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn contains_sql_keyword(sql: &str, keyword: &str) -> bool {
+    let bytes = sql.as_bytes();
+    let kw = keyword.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' => {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\'' {
+                        i += 1;
+                        if i < bytes.len() && bytes[i] == b'\'' {
+                            i += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                }
+            }
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+            }
+            b'-' if i + 1 < bytes.len() && bytes[i + 1] == b'-' => {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            _ => {
+                if i + kw.len() <= bytes.len()
+                    && bytes[i..i + kw.len()].eq_ignore_ascii_case(kw)
+                    && (i == 0 || !is_word_byte(bytes[i - 1]))
+                    && (i + kw.len() == bytes.len() || !is_word_byte(bytes[i + kw.len()]))
+                {
+                    return true;
+                }
+                i += 1;
+            }
+        }
     }
-    let re = Regex::new(&format!(r"\b{}\b", keyword)).expect("keyword regex");
-    let matched = re.is_match(upper_sql);
-    guard.push((keyword.to_string(), re));
-    matched
+    false
+}
+
+fn find_after_from(sql: &str) -> Option<&str> {
+    let bytes = sql.as_bytes();
+    let mut i = 0;
+    while i + 4 < bytes.len() {
+        if bytes[i] == b'\'' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\'' {
+                    i += 1;
+                    if i < bytes.len() && bytes[i] == b'\'' {
+                        i += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i..i + 4].eq_ignore_ascii_case(b"FROM")
+            && (i == 0 || !is_word_byte(bytes[i - 1]))
+            && bytes[i + 4].is_ascii_whitespace()
+        {
+            return Some(sql[i + 4..].trim_start());
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_ident_token(s: &str) -> Option<(&str, &str)> {
+    let bytes = s.as_bytes();
+    let &first = bytes.first()?;
+    match first {
+        b'`' | b'"' => {
+            let mut i = 1;
+            while i < bytes.len() {
+                if bytes[i] == first {
+                    if i + 1 < bytes.len() && bytes[i + 1] == first {
+                        i += 2;
+                        continue;
+                    }
+                    return Some((&s[..=i], &s[i + 1..]));
+                }
+                i += 1;
+            }
+            None
+        }
+        b'[' => {
+            let close = s[1..].find(']')?;
+            let end = close + 2;
+            Some((&s[..end], &s[end..]))
+        }
+        b if b.is_ascii_alphabetic() || b == b'_' => {
+            let end = bytes
+                .iter()
+                .take_while(|&&c| c.is_ascii_alphanumeric() || c == b'_' || c == b'$')
+                .count();
+            Some((&s[..end], &s[end..]))
+        }
+        _ => None,
+    }
 }
 
 fn unquote_ident(s: &str) -> String {
@@ -151,12 +272,6 @@ fn unquote_ident(s: &str) -> String {
 
 fn starts_with_comma_table(after_table: &str) -> bool {
     let mut rest = after_table.trim_start();
-    // Optional alias: [AS] ident
-    static ALIAS_RE: OnceLock<Regex> = OnceLock::new();
-    let re = ALIAS_RE.get_or_init(|| {
-        Regex::new(r#"(?is)^(AS\s+)?(?:`[^`]+`|"[^"]+"|\[[^\]]+\]|[A-Za-z_][A-Za-z0-9_$]*)\s*"#)
-            .unwrap()
-    });
     const RESERVED: &[&str] = &[
         "WHERE",
         "ORDER",
@@ -174,16 +289,16 @@ fn starts_with_comma_table(after_table: &str) -> bool {
         "FETCH",
         "ON",
     ];
-    if let Some(caps) = re.captures(rest) {
-        let token = caps.get(0).map(|m| m.as_str().trim()).unwrap_or_default();
-        let name = token
-            .trim_start_matches("AS")
-            .trim_start_matches("as")
-            .trim_start_matches("As")
-            .trim();
-        let bare = unquote_ident(name).to_uppercase();
-        if !RESERVED.contains(&bare.as_str()) {
-            rest = rest[caps.get(0).unwrap().end()..].trim_start();
+    if let Some((tok, after_tok)) = parse_ident_token(rest) {
+        if tok.eq_ignore_ascii_case("AS") && after_tok.starts_with(char::is_whitespace) {
+            if let Some((_, after_alias)) = parse_ident_token(after_tok.trim_start()) {
+                rest = after_alias.trim_start();
+            }
+        } else {
+            let bare = unquote_ident(tok).to_ascii_uppercase();
+            if !RESERVED.contains(&bare.as_str()) {
+                rest = after_tok.trim_start();
+            }
         }
     }
     rest.starts_with(',')
@@ -239,8 +354,16 @@ mod tests {
                 .table,
             "users"
         );
+        // Keywords inside string literals must not trigger false positives.
+        assert_eq!(
+            updatable_select_table("SELECT * FROM users WHERE note = 'please join us'")
+                .unwrap()
+                .table,
+            "users"
+        );
         assert!(updatable_select_table("WITH x AS (SELECT 1) SELECT * FROM x").is_err());
         assert!(updatable_select_table("SELECT * FROM a, b").is_err());
+        assert!(updatable_select_table("SELECT * FROM a AS t1, b").is_err());
         assert!(updatable_select_table("SELECT * FROM (SELECT * FROM t) x").is_err());
         assert!(updatable_select_table("SELECT COUNT(*) FROM t GROUP BY id").is_err());
         assert!(updatable_select_table("SELECT id, RANK() OVER (ORDER BY id) FROM t").is_err());

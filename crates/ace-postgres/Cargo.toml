@@ -19,4 +19,3 @@ tokio = { workspace = true }
 tokio-postgres = { version = "0.7", features = ["with-chrono-0_4", "with-uuid-1", "with-serde_json-1"] }
 tracing = { workspace = true }
 uuid = { workspace = true }
-parking_lot = { workspace = true }

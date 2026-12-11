@@ -9,7 +9,6 @@ rust-version.workspace = true
 description = "GitHub Releases auto-update for Ace"
 
 [dependencies]
-ace-core = { workspace = true }
 base64 = { workspace = true }
 ace-store = { workspace = true }
 chrono = { workspace = true }
