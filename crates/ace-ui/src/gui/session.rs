@@ -12,7 +12,7 @@ use crate::gui::runtime::{
 use crate::gui::sql_complete::{ColumnHint, SchemaCatalog, SqlCompletionProvider};
 use crate::gui::sql_highlight::sql_highlighter_factory;
 use crate::gui::state::{
-    LoadingScope, LoadingTracker, ModalState, QueryDrawerTab, WorkspaceSession,
+    LoadingScope, LoadingTracker, ModalState, NoticeTone, QueryDrawerTab, WorkspaceSession,
 };
 use crate::gui::window_tabs::{snapshot_for_duplicate, DuplicateTabSnapshot};
 use crate::i18n::{filter_ops_localized, t, t_str, tf, Msg};
@@ -915,22 +915,54 @@ impl AceApp {
         cx.notify();
     }
 
-    /// Show a blocking notice for failed actions. Status text alone is easy to miss.
+    /// Show a blocking notice modal on the active tab.
+    pub(crate) fn show_notice(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        tone: NoticeTone,
+        cx: &mut Context<Self>,
+    ) {
+        self.modal = Some(ModalState::Notice {
+            title: title.into(),
+            message: message.into(),
+            tone,
+        });
+        cx.notify();
+    }
+
+    /// Show a blocking error notice for the active tab.
     pub(crate) fn show_error_notice(
         &mut self,
         title: impl Into<String>,
-        error: impl std::fmt::Display,
+        detail: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let tab_id = self.active_tab().id;
+        self.show_error_notice_for_tab(tab_id, title, detail, cx);
+    }
+
+    /// Record an action failure on `tab_id` and show a blocking error modal only
+    /// if `tab_id` is still active so background tasks never hijack another tab.
+    pub(crate) fn show_error_notice_for_tab(
+        &mut self,
+        tab_id: Uuid,
+        title: impl Into<String>,
+        detail: impl Into<String>,
         cx: &mut Context<Self>,
     ) {
         let title = title.into();
-        let detail = crate::gui::ddl_messages::format_query_error(&error.to_string());
-        if let Some(s) = self.active_tab_mut().session.as_mut() {
+        let detail = detail.into();
+        if let Some(s) = self.session_by_tab_mut(tab_id) {
             s.status = format!("{title}: {detail}");
         }
-        self.modal = Some(ModalState::Notice {
-            title,
-            message: detail,
-        });
+        if self.active_tab().id == tab_id {
+            self.modal = Some(ModalState::Notice {
+                title,
+                message: detail,
+                tone: NoticeTone::Error,
+            });
+        }
         cx.notify();
     }
 

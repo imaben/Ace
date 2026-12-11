@@ -373,6 +373,7 @@ pub async fn connect_session(
         logged.set_current_db_label(&current_db);
     }
 
+    let mut objects_error: Option<String> = None;
     let objects = if current_schema.is_empty() {
         Vec::new()
     } else {
@@ -384,14 +385,19 @@ pub async fn connect_session(
                     error = %e,
                     "failed to list objects after connect"
                 );
+                objects_error = Some(e.user_message().to_string());
                 Vec::new()
             }
         }
     };
 
-    let status = match &server_info {
+    let base_status = match &server_info {
         Some(s) => format!("{} {}", s.engine_name, s.version),
         None => tf(Msg::ConnectedTo, &[("target", info.display_host())]),
+    };
+    let status = match objects_error {
+        Some(err) => format!("{base_status} — {err}"),
+        None => base_status,
     };
 
     let ddl_catalog = load_ddl_catalog(&raw_conn, info.engine).await;

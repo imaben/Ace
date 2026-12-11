@@ -3,25 +3,6 @@
 use crate::i18n::{t_str, Msg};
 use ace_sql::{DdlError, UnsupportedDdl};
 
-/// Strip driver noise like `query failed: execute:` so the modal shows the
-/// server reason (e.g. `permission denied to create database`).
-pub fn format_query_error(err: &str) -> String {
-    let mut s = err.trim();
-    for prefix in [
-        "query failed: ",
-        "connection failed: ",
-        "execute: ",
-        "query: ",
-        "list objects: ",
-        "table columns: ",
-    ] {
-        if let Some(rest) = s.strip_prefix(prefix) {
-            s = rest.trim();
-        }
-    }
-    s.to_string()
-}
-
 pub fn ddl_error_message(err: &DdlError) -> String {
     match err {
         DdlError::SqliteAlterUnsupported => t_str(Msg::SqliteCannotModifyColumn).to_string(),
@@ -48,18 +29,6 @@ mod tests {
     use ace_sql::{DdlError, UnsupportedDdl};
 
     use super::*;
-
-    #[test]
-    fn strips_driver_prefixes_from_query_errors() {
-        assert_eq!(
-            format_query_error("query failed: execute: permission denied to create database"),
-            "permission denied to create database"
-        );
-        assert_eq!(
-            format_query_error("permission denied to create database"),
-            "permission denied to create database"
-        );
-    }
 
     #[test]
     fn maps_sqlite_unsupported_operations() {

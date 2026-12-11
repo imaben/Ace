@@ -10,7 +10,7 @@ use crate::gui::runtime::{
 };
 use crate::gui::state::{
     sorted_variables, ConfirmAction, EntireTableExport, ExportPhase, ExportProgress, LoadingScope,
-    ModalState, ServerToolsTab,
+    ModalState, NoticeTone, ServerToolsTab,
 };
 use crate::i18n::{t, t_str, tf, Msg};
 use crate::views::MainViewTab;
@@ -73,11 +73,12 @@ impl AceApp {
                 let sql = match ace_sql::drop_database_sql(engine, &db) {
                     Ok(sql) => sql,
                     Err(err) => {
-                        self.modal = Some(ModalState::Notice {
-                            title: t_str(Msg::DropDatabase).to_string(),
-                            message: ddl_error_message(&err),
-                        });
-                        cx.notify();
+                        self.show_notice(
+                            t_str(Msg::DropDatabase),
+                            ddl_error_message(&err),
+                            NoticeTone::Info,
+                            cx,
+                        );
                         return;
                     }
                 };
@@ -100,7 +101,12 @@ impl AceApp {
                             match res {
                                 Ok(_) => this.refresh_databases_and_tables(window, cx),
                                 Err(e) => {
-                                    s.status = tf(Msg::DropDbFailed, &[("error", &e.to_string())])
+                                    this.show_error_notice_for_tab(
+                                        tab_id,
+                                        t_str(Msg::DropDatabase),
+                                        e.user_message(),
+                                        cx,
+                                    );
                                 }
                             }
                         }
@@ -150,8 +156,12 @@ impl AceApp {
                                     dropped = true;
                                 }
                                 Err(e) => {
-                                    s.status =
-                                        tf(Msg::DropTableFailed, &[("error", &e.to_string())])
+                                    this.show_error_notice_for_tab(
+                                        tab_id,
+                                        t_str(Msg::DropTable),
+                                        e.user_message(),
+                                        cx,
+                                    );
                                 }
                             }
                         }
@@ -199,11 +209,12 @@ impl AceApp {
                 ) {
                     Ok(sql) => sql,
                     Err(err) => {
-                        self.modal = Some(ModalState::Notice {
-                            title: t_str(Msg::DropIndex).to_string(),
-                            message: ddl_error_message(&err),
-                        });
-                        cx.notify();
+                        self.show_notice(
+                            t_str(Msg::DropIndex),
+                            ddl_error_message(&err),
+                            NoticeTone::Info,
+                            cx,
+                        );
                         return;
                     }
                 };
@@ -221,11 +232,12 @@ impl AceApp {
                 ) {
                     Ok(sql) => sql,
                     Err(err) => {
-                        self.modal = Some(ModalState::Notice {
-                            title: t_str(Msg::ForeignKeyDropped).to_string(),
-                            message: ddl_error_message(&err),
-                        });
-                        cx.notify();
+                        self.show_notice(
+                            t_str(Msg::ForeignKeyDropped),
+                            ddl_error_message(&err),
+                            NoticeTone::Info,
+                            cx,
+                        );
                         return;
                     }
                 };

@@ -10,10 +10,10 @@ use crate::gui::root::{
     set_input_placeholder, set_input_val, AceApp,
 };
 use crate::gui::runtime::{exec_single_sql, fetch_structure, load_ddl_catalog, tokio_rt};
-use crate::gui::state::{ConfirmAction, LoadingScope, ModalState};
+use crate::gui::state::{ConfirmAction, LoadingScope, ModalState, NoticeTone};
 use crate::i18n::{t, t_str, tf, Msg};
-use ace_core::AceResult;
-use ace_sql::schema::{default_length_for, length_placeholder};
+use ace_core::{AceResult, EngineKind};
+use ace_sql::schema::{default_length_for, length_placeholder_for, type_length_spec};
 use ace_sql::{ColumnSpec, DdlError};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::select::{SearchableVec, SelectEvent, SelectState};
@@ -148,11 +148,12 @@ impl AceApp {
         let sql = match ace_sql::create_database_sql(engine_kind, &db_name, Some(&cs), Some(&col)) {
             Ok(sql) => sql,
             Err(err) => {
-                self.modal = Some(ModalState::Notice {
-                    title: t_str(Msg::CreateDatabase).to_string(),
-                    message: ddl_error_message(&err),
-                });
-                cx.notify();
+                self.show_notice(
+                    t_str(Msg::CreateDatabase),
+                    ddl_error_message(&err),
+                    NoticeTone::Info,
+                    cx,
+                );
                 return;
             }
         };
@@ -179,7 +180,12 @@ impl AceApp {
                             this.refresh_databases_and_tables(window, cx);
                         }
                         Err(e) => {
-                            this.show_error_notice(t_str(Msg::CreateDatabase), &e, cx);
+                            this.show_error_notice_for_tab(
+                                tab_id,
+                                t_str(Msg::CreateDatabase),
+                                e.user_message(),
+                                cx,
+                            );
                         }
                     }
                 }
@@ -309,7 +315,7 @@ impl AceApp {
         let sqls = match ace_sql::create_table_sqls(&spec) {
             Ok(sqls) => sqls,
             Err(e) => {
-                self.show_error_notice(t_str(Msg::CreateTable), e.to_string(), cx);
+                self.show_error_notice(t_str(Msg::CreateTable), ddl_error_message(&e), cx);
                 return;
             }
         };
@@ -342,7 +348,12 @@ impl AceApp {
                             this.select_table(tbl, window, cx);
                         }
                         Err(e) => {
-                            this.show_error_notice(t_str(Msg::CreateTable), &e, cx);
+                            this.show_error_notice_for_tab(
+                                tab_id,
+                                t_str(Msg::CreateTable),
+                                e.user_message(),
+                                cx,
+                            );
                         }
                     }
                 }
@@ -413,7 +424,12 @@ impl AceApp {
                             renamed = true;
                         }
                         Err(e) => {
-                            this.show_error_notice(t_str(Msg::Rename), &e, cx);
+                            this.show_error_notice_for_tab(
+                                tab_id,
+                                t_str(Msg::Rename),
+                                e.user_message(),
+                                cx,
+                            );
                         }
                     }
                 }
@@ -554,8 +570,7 @@ impl AceApp {
         ) {
             Ok(sqls) => sqls,
             Err(e) => {
-                s.status = tf(Msg::DuplicateTableFailed, &[("error", &e.to_string())]);
-                cx.notify();
+                self.show_error_notice(t_str(Msg::DuplicateTable), ddl_error_message(&e), cx);
                 return;
             }
         };
@@ -587,7 +602,12 @@ impl AceApp {
                             this.select_table(new_tbl, window, cx);
                         }
                         Err(e) => {
-                            this.show_error_notice(t_str(Msg::DuplicateTableEllipsis), &e, cx);
+                            this.show_error_notice_for_tab(
+                                tab_id,
+                                t_str(Msg::DuplicateTable),
+                                e.user_message(),
+                                cx,
+                            );
                         }
                     }
                 }
@@ -695,26 +715,39 @@ impl AceApp {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
+        engine_kind: EngineKind,
         data_type: &Entity<SelectState<SearchableVec<SelectOption>>>,
         charset: &Entity<SelectState<SearchableVec<SelectOption>>>,
         length: &Entity<InputState>,
     ) {
         let length = length.clone();
+        let initial_type = read_select(data_type, cx);
+        let mut prev_spec = type_length_spec(engine_kind, &initial_type);
         let type_sub = cx.subscribe_in(
             data_type,
             window,
             move |this, _, ev: &SelectEvent<SearchableVec<SelectOption>>, window, cx| {
                 if let SelectEvent::Confirm(Some(typ)) = ev {
                     let typ = typ.to_string();
-                    // Always reset length on type change. Keeping VARCHAR's 255
-                    // when switching to TIMESTAMP produced TIMESTAMP(255) and
-                    // failed on Postgres/Kingbase (max precision 6).
-                    if let Some(def) = default_length_for(&typ) {
-                        set_input_val(&length, def, window, cx);
-                    } else {
-                        set_input_val(&length, "", window, cx);
+                    let next_spec = type_length_spec(engine_kind, &typ);
+                    // Reset length when switching between incompatible length
+                    // kinds (e.g. VARCHAR's 255 -> TIMESTAMP fractional seconds),
+                    // while preserving user input across compatible types.
+                    if next_spec != prev_spec {
+                        let next_val = default_length_for(&typ).unwrap_or("");
+                        set_input_val(&length, next_val, window, cx);
+                    } else if read_input_val(&length, cx).trim().is_empty() {
+                        if let Some(def) = default_length_for(&typ) {
+                            set_input_val(&length, def, window, cx);
+                        }
                     }
-                    set_input_placeholder(&length, length_placeholder(&typ), window, cx);
+                    prev_spec = next_spec;
+                    set_input_placeholder(
+                        &length,
+                        length_placeholder_for(engine_kind, &typ),
+                        window,
+                        cx,
+                    );
                     this.refresh_edit_column_collations(window, cx);
                     cx.notify();
                 }
@@ -830,10 +863,17 @@ impl AceApp {
             window,
             cx,
             length_val,
-            length_placeholder(&current_type),
+            length_placeholder_for(engine_kind, &current_type),
             false,
         );
-        self.bind_column_form_selects(window, cx, &data_type, &charset, &length);
+        self.bind_column_form_selects(
+            window,
+            cx,
+            engine_kind,
+            &data_type,
+            &charset,
+            &length,
+        );
 
         let spec = existing.clone();
         self.modal = Some(ModalState::EditColumn {
@@ -981,15 +1021,16 @@ impl AceApp {
             ) {
                 Ok(sqls) => sqls,
                 Err(DdlError::SqliteAlterUnsupported) => {
-                    self.modal = Some(ModalState::Notice {
-                        title: t_str(Msg::SaveColumn).to_string(),
-                        message: t_str(Msg::SqliteCannotModifyColumn).to_string(),
-                    });
-                    cx.notify();
+                    self.show_notice(
+                        t_str(Msg::SaveColumn),
+                        t_str(Msg::SqliteCannotModifyColumn),
+                        NoticeTone::Info,
+                        cx,
+                    );
                     return;
                 }
                 Err(e) => {
-                    self.show_error_notice(t_str(Msg::SaveColumn), e.to_string(), cx);
+                    self.show_error_notice(t_str(Msg::SaveColumn), ddl_error_message(&e), cx);
                     return;
                 }
             }
@@ -997,7 +1038,7 @@ impl AceApp {
             match ace_sql::add_column_sqls(engine_kind, s.object_schema(), &table, &spec) {
                 Ok(sqls) => sqls,
                 Err(e) => {
-                    self.show_error_notice(t_str(Msg::AddColumn), e.to_string(), cx);
+                    self.show_error_notice(t_str(Msg::AddColumn), ddl_error_message(&e), cx);
                     return;
                 }
             }
@@ -1091,11 +1132,12 @@ impl AceApp {
         ) {
             Ok(sql) => sql,
             Err(err) => {
-                self.modal = Some(ModalState::Notice {
-                    title: t_str(Msg::IndexAdded).to_string(),
-                    message: ddl_error_message(&err),
-                });
-                cx.notify();
+                self.show_notice(
+                    t_str(Msg::IndexAdded),
+                    ddl_error_message(&err),
+                    NoticeTone::Info,
+                    cx,
+                );
                 return;
             }
         };
@@ -1230,11 +1272,12 @@ impl AceApp {
         ) {
             Ok(sql) => sql,
             Err(err) => {
-                self.modal = Some(ModalState::Notice {
-                    title: t_str(Msg::ForeignKeyAdded).to_string(),
-                    message: ddl_error_message(&err),
-                });
-                cx.notify();
+                self.show_notice(
+                    t_str(Msg::ForeignKeyAdded),
+                    ddl_error_message(&err),
+                    NoticeTone::Info,
+                    cx,
+                );
                 return;
             }
         };
@@ -1325,11 +1368,12 @@ impl AceApp {
         ) {
             Ok(sql) => sql,
             Err(err) => {
-                self.modal = Some(ModalState::Notice {
-                    title: t_str(Msg::TriggerCreated).to_string(),
-                    message: ddl_error_message(&err),
-                });
-                cx.notify();
+                self.show_notice(
+                    t_str(Msg::TriggerCreated),
+                    ddl_error_message(&err),
+                    NoticeTone::Info,
+                    cx,
+                );
                 return;
             }
         };
@@ -1376,11 +1420,12 @@ impl AceApp {
         ) {
             Ok(sql) => sql,
             Err(err) => {
-                self.modal = Some(ModalState::Notice {
-                    title: t_str(Msg::UpdatedTableComment).to_string(),
-                    message: ddl_error_message(&err),
-                });
-                cx.notify();
+                self.show_notice(
+                    t_str(Msg::UpdatedTableComment),
+                    ddl_error_message(&err),
+                    NoticeTone::Info,
+                    cx,
+                );
                 return;
             }
         };
@@ -1541,7 +1586,12 @@ impl AceApp {
                             this.reload_selected_table(window, cx);
                         }
                         Err(e) => {
-                            this.show_error_notice(t_str(Msg::OperationFailed), &e, cx);
+                            this.show_error_notice_for_tab(
+                                tab_id,
+                                t_str(Msg::OperationFailed),
+                                e.user_message(),
+                                cx,
+                            );
                         }
                     }
                 }

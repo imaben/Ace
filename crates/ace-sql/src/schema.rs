@@ -411,57 +411,183 @@ pub fn is_mysql_family(engine: EngineKind) -> bool {
     matches!(engine, EngineKind::Mysql | EngineKind::MariaDb)
 }
 
-pub fn type_accepts_length(engine: EngineKind, data_type: &str) -> bool {
-    let typ = normalize_type_name(data_type).to_ascii_lowercase();
-    match engine {
-        EngineKind::Mysql | EngineKind::MariaDb => matches!(
-            typ.as_str(),
-            "char"
-                | "varchar"
-                | "binary"
-                | "varbinary"
-                | "bit"
-                | "decimal"
-                | "dec"
-                | "numeric"
-                | "fixed"
-                | "float"
-                | "double"
-                | "double precision"
-                | "real"
-                | "enum"
-                | "set"
-                | "time"
-                | "datetime"
-                | "timestamp"
-                | "year"
-        ),
-        EngineKind::Postgres | EngineKind::Kingbase => matches!(
-            typ.as_str(),
-            "char"
-                | "character"
-                | "varchar"
-                | "character varying"
-                | "bit"
-                | "bit varying"
-                | "varbit"
-                | "numeric"
-                | "decimal"
-                | "time"
-                | "timetz"
-                | "time without time zone"
-                | "time with time zone"
-                | "timestamp"
-                | "timestamptz"
-                | "timestamp without time zone"
-                | "timestamp with time zone"
-                | "interval"
-        ),
-        EngineKind::Sqlite => matches!(
-            typ.as_str(),
-            "varchar" | "char" | "character" | "nvarchar" | "decimal" | "numeric"
-        ),
+/// Kind of parenthesized length or precision modifier a SQL type accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LengthSpec {
+    /// Type does not accept a length or precision modifier (e.g. `INT`, `TEXT`, `UUID`).
+    None,
+    /// Character or byte length (e.g. `VARCHAR(255)`, `VARBINARY(64)`).
+    CharLen,
+    /// Bit length (e.g. `BIT(8)`, `VARBIT(16)`).
+    BitLen,
+    /// Numeric precision and optional scale (e.g. `DECIMAL(10,2)`).
+    PrecisionScale,
+    /// Fractional seconds precision with an upper bound (e.g. `TIMESTAMP(6)`).
+    FractionalSeconds { max: u8 },
+    /// Comma-separated enum/set member list (e.g. `ENUM('a','b')`).
+    EnumValues,
+    /// MySQL `YEAR` display width.
+    Year,
+    /// Free-form custom/extension type whose length semantics are unknown to the
+    /// built-in schema (e.g. `VECTOR(1536)`).
+    Custom,
+}
+
+impl LengthSpec {
+    pub fn accepts_length(self) -> bool {
+        !matches!(self, Self::None)
     }
+
+    pub fn placeholder(self) -> &'static str {
+        match self {
+            Self::CharLen => "255",
+            Self::BitLen => "8",
+            Self::PrecisionScale => "10,2",
+            Self::FractionalSeconds { .. } => "6",
+            Self::EnumValues => "'value1','value2'",
+            Self::Year => "4",
+            Self::None | Self::Custom => "",
+        }
+    }
+
+    /// Sanitize a length/precision string for DDL emission, dropping invalid
+    /// leftover values (e.g. VARCHAR's `255` applied to `TIMESTAMP`).
+    pub fn sanitize(self, length: &str) -> Option<String> {
+        let trimmed = length.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        match self {
+            Self::None => None,
+            Self::FractionalSeconds { max } => match trimmed.parse::<u8>() {
+                Ok(n) if n <= max => Some(trimmed.to_string()),
+                _ => None,
+            },
+            Self::CharLen
+            | Self::BitLen
+            | Self::PrecisionScale
+            | Self::EnumValues
+            | Self::Year
+            | Self::Custom => Some(trimmed.to_string()),
+        }
+    }
+}
+
+pub fn type_length_spec(engine: EngineKind, data_type: &str) -> LengthSpec {
+    let raw = data_type.trim();
+    if raw.is_empty() {
+        return LengthSpec::None;
+    }
+    if raw == CUSTOM_TYPE_OPTION {
+        return LengthSpec::Custom;
+    }
+    let typ = normalize_type_name(raw).to_ascii_lowercase();
+    let known_with_length = match engine {
+        EngineKind::Mysql | EngineKind::MariaDb => match typ.as_str() {
+            "char" | "varchar" | "nvarchar" | "binary" | "varbinary" => Some(LengthSpec::CharLen),
+            "bit" => Some(LengthSpec::BitLen),
+            "decimal" | "dec" | "numeric" | "fixed" | "float" | "double" | "double precision"
+            | "real" => Some(LengthSpec::PrecisionScale),
+            "enum" | "set" => Some(LengthSpec::EnumValues),
+            "time" | "datetime" | "timestamp" => Some(LengthSpec::FractionalSeconds { max: 6 }),
+            "year" => Some(LengthSpec::Year),
+            _ => None,
+        },
+        EngineKind::Postgres | EngineKind::Kingbase => match typ.as_str() {
+            "char" | "character" | "varchar" | "character varying" | "varcharbyte"
+            | "bpcharbyte" | "varchar2" | "nvarchar" | "nvarchar2" => Some(LengthSpec::CharLen),
+            "bit" | "bit varying" | "varbit" => Some(LengthSpec::BitLen),
+            "numeric" | "decimal" => Some(LengthSpec::PrecisionScale),
+            "time"
+            | "timetz"
+            | "time without time zone"
+            | "time with time zone"
+            | "timestamp"
+            | "timestamptz"
+            | "timestamp without time zone"
+            | "timestamp with time zone"
+            | "datetime"
+            | "interval" => Some(LengthSpec::FractionalSeconds { max: 6 }),
+            _ => None,
+        },
+        EngineKind::Sqlite => match typ.as_str() {
+            "varchar" | "char" | "character" | "nvarchar" => Some(LengthSpec::CharLen),
+            "decimal" | "numeric" => Some(LengthSpec::PrecisionScale),
+            _ => None,
+        },
+    };
+    if let Some(spec) = known_with_length {
+        return spec;
+    }
+    if is_known_lengthless_type(engine, &typ) {
+        LengthSpec::None
+    } else {
+        LengthSpec::Custom
+    }
+}
+
+fn is_known_lengthless_type(engine: EngineKind, lower_type: &str) -> bool {
+    if data_types(engine)
+        .iter()
+        .any(|t| t.eq_ignore_ascii_case(lower_type))
+    {
+        return true;
+    }
+    matches!(
+        lower_type,
+        "int"
+            | "int1"
+            | "int2"
+            | "int4"
+            | "int8"
+            | "integer"
+            | "tinyint"
+            | "smallint"
+            | "mediumint"
+            | "bigint"
+            | "serial"
+            | "smallserial"
+            | "bigserial"
+            | "bool"
+            | "boolean"
+            | "float4"
+            | "float8"
+            | "real"
+            | "double precision"
+            | "money"
+            | "date"
+            | "text"
+            | "tinytext"
+            | "mediumtext"
+            | "longtext"
+            | "clob"
+            | "blob"
+            | "tinyblob"
+            | "mediumblob"
+            | "longblob"
+            | "bytea"
+            | "json"
+            | "jsonb"
+            | "uuid"
+            | "xml"
+            | "cidr"
+            | "inet"
+            | "macaddr"
+            | "tsvector"
+            | "tsquery"
+            | "geometry"
+            | "point"
+            | "linestring"
+            | "polygon"
+            | "multipoint"
+            | "multilinestring"
+            | "multipolygon"
+            | "geometrycollection"
+    )
+}
+
+pub fn type_accepts_length(engine: EngineKind, data_type: &str) -> bool {
+    type_length_spec(engine, data_type).accepts_length()
 }
 
 pub fn type_is_numeric(engine: EngineKind, data_type: &str) -> bool {
@@ -1127,23 +1253,19 @@ const SQLITE_TYPES: &[&str] = &[
     "JSON",
 ];
 
+pub fn length_placeholder_for(engine: EngineKind, data_type: &str) -> &'static str {
+    type_length_spec(engine, data_type).placeholder()
+}
+
 pub fn length_placeholder(data_type: &str) -> &'static str {
-    let typ = normalize_type_name(data_type).to_ascii_lowercase();
-    match typ.as_str() {
-        "varchar" | "char" | "varbinary" | "binary" | "nvarchar" => "255",
-        "decimal" | "numeric" | "dec" | "fixed" | "float" | "double" | "double precision" => "10,2",
-        "enum" | "set" => "'value1','value2'",
-        "bit" | "varbit" => "8",
-        "time" | "datetime" | "timestamp" | "timestamptz" | "timetz" => "6",
-        _ => "",
-    }
+    length_placeholder_for(EngineKind::Mysql, data_type)
 }
 
 pub fn default_length_for(data_type: &str) -> Option<&'static str> {
     let typ = normalize_type_name(data_type).to_ascii_lowercase();
     match typ.as_str() {
-        "varchar" => Some("255"),
-        "char" => Some("1"),
+        "varchar" | "varcharbyte" | "varchar2" | "nvarchar" | "nvarchar2" => Some("255"),
+        "char" | "bpcharbyte" => Some("1"),
         _ => None,
     }
 }

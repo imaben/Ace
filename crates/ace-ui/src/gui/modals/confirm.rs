@@ -2,7 +2,7 @@
 
 use crate::gui::modals::modal_shell;
 use crate::gui::root::AceApp;
-use crate::gui::state::ModalState;
+use crate::gui::state::{ModalState, NoticeTone};
 use crate::gui::theme::Palette;
 use crate::i18n::{t, t_str, tf, Msg};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -187,39 +187,47 @@ impl AceApp {
                 )
             }
 
-            ModalState::Notice { title, message } => modal_shell(
-                title.clone(),
-                px(520.),
-                p,
-                cx,
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .w_full()
-                            .p_3()
-                            .rounded_md()
-                            .bg(p.danger_subtle)
-                            .text_sm()
-                            .text_color(p.danger)
-                            .child(message.clone()),
-                    )
-                    .into_any_element(),
-                h_flex()
-                    .w_full()
-                    .justify_end()
-                    .child(
-                        Button::new("notice-ok")
-                            .primary()
-                            .small()
-                            .label(t(Msg::Ok))
-                            .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
-                    )
-                    .into_any_element(),
-            ),
+            ModalState::Notice {
+                title,
+                message,
+                tone,
+            } => {
+                let body = match tone {
+                    NoticeTone::Error => div()
+                        .w_full()
+                        .p_3()
+                        .rounded_md()
+                        .bg(p.danger_subtle)
+                        .text_sm()
+                        .text_color(p.danger)
+                        .child(message.clone())
+                        .into_any_element(),
+                    NoticeTone::Info => div()
+                        .w_full()
+                        .text_sm()
+                        .text_color(p.text_secondary)
+                        .child(message.clone())
+                        .into_any_element(),
+                };
+                modal_shell(
+                    title.clone(),
+                    px(520.),
+                    p,
+                    cx,
+                    body,
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .child(
+                            Button::new("notice-ok")
+                                .primary()
+                                .small()
+                                .label(t(Msg::Ok))
+                                .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
+                        )
+                        .into_any_element(),
+                )
+            }
             _ => return None,
         })
     }

@@ -4,8 +4,8 @@
 //! PostgreSQL, and SQLite do not share a hardcoded MySQL-shaped statement.
 
 use crate::schema::{
-    is_mysql_family, normalize_type_name, optional_value, type_accepts_length, type_is_numeric,
-    ColumnSpec, TableCreateSpec, CUSTOM_TYPE_OPTION,
+    is_mysql_family, optional_value, type_is_numeric, type_length_spec, ColumnSpec,
+    TableCreateSpec, CUSTOM_TYPE_OPTION,
 };
 use ace_core::EngineKind;
 
@@ -350,18 +350,19 @@ pub fn format_data_type(engine: EngineKind, col: &ColumnSpec) -> String {
     if typ.is_empty() {
         return typ;
     }
-    // Only attach length/precision when the type accepts it. Leftover form
-    // values like VARCHAR's 255 must not become TIMESTAMP(255).
-    if type_accepts_length(engine, &col.data_type) {
+    // Only attach length/precision when the resolved type accepts it and has
+    // not already embedded a modifier (e.g. a custom `VARCHAR(100)`).
+    if !typ.contains('(') {
+        let length_spec = type_length_spec(engine, &typ);
         if let Some(len) = optional_value(col.length.as_deref()) {
-            if let Some(len) = sanitize_type_length(&col.data_type, &len) {
+            if let Some(sanitized) = length_spec.sanitize(&len) {
                 typ.push('(');
-                typ.push_str(&len);
+                typ.push_str(&sanitized);
                 typ.push(')');
             }
         }
     }
-    if is_mysql_family(engine) && type_is_numeric(engine, &col.data_type) {
+    if is_mysql_family(engine) && type_is_numeric(engine, &typ) {
         if col.unsigned {
             typ.push_str(" UNSIGNED");
         }
@@ -370,35 +371,6 @@ pub fn format_data_type(engine: EngineKind, col: &ColumnSpec) -> String {
         }
     }
     typ
-}
-
-/// Drop or clamp form length values that would produce invalid DDL.
-fn sanitize_type_length(data_type: &str, length: &str) -> Option<String> {
-    let typ = normalize_type_name(data_type).to_ascii_lowercase();
-    let trimmed = length.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    match typ.as_str() {
-        "time"
-        | "timetz"
-        | "time without time zone"
-        | "time with time zone"
-        | "timestamp"
-        | "timestamptz"
-        | "timestamp without time zone"
-        | "timestamp with time zone"
-        | "datetime"
-        | "interval" => {
-            // Precision is fractional seconds, max 6. A leftover "255" from
-            // VARCHAR must be ignored rather than emitted.
-            match trimmed.parse::<u32>() {
-                Ok(n) if n <= 6 => Some(trimmed.to_string()),
-                _ => None,
-            }
-        }
-        _ => Some(trimmed.to_string()),
-    }
 }
 
 fn column_def(engine: EngineKind, col: &ColumnSpec) -> String {
@@ -1247,6 +1219,37 @@ mod tests {
         };
         let sql6 = &add_column_sqls(EngineKind::Postgres, "public", "test", &ts6).unwrap()[0];
         assert!(sql6.contains("TIMESTAMP(6)"));
+        // Custom/extension types still preserve explicit length modifiers.
+        let vec_col = ColumnSpec {
+            name: "embedding".into(),
+            data_type: "VECTOR".into(),
+            length: Some("1536".into()),
+            nullable: true,
+            ..ColumnSpec::default()
+        };
+        let vec_sql = &add_column_sqls(EngineKind::Postgres, "public", "test", &vec_col).unwrap()[0];
+        assert!(vec_sql.contains("VECTOR(1536)"));
+        // Already-parenthesized custom type must not get doubled.
+        let paren_col = ColumnSpec {
+            name: "code".into(),
+            data_type: "VARCHAR(32)".into(),
+            length: Some("255".into()),
+            nullable: true,
+            ..ColumnSpec::default()
+        };
+        let paren_sql =
+            &add_column_sqls(EngineKind::Postgres, "public", "test", &paren_col).unwrap()[0];
+        assert!(paren_sql.ends_with("VARCHAR(32)"));
+        // Built-in lengthless types drop leftover length values.
+        let int_col = ColumnSpec {
+            name: "cnt".into(),
+            data_type: "INTEGER".into(),
+            length: Some("255".into()),
+            nullable: true,
+            ..ColumnSpec::default()
+        };
+        let int_sql = &add_column_sqls(EngineKind::Postgres, "public", "test", &int_col).unwrap()[0];
+        assert!(int_sql.ends_with("INTEGER"));
         assert_eq!(
             sqls[1],
             "COMMENT ON COLUMN \"public\".\"items\".\"title\" IS 'hello'"

@@ -4,7 +4,7 @@ use crate::gui::data_grid::GridCell;
 use crate::gui::root::{new_input, read_input_val, set_input_val, AceApp};
 use crate::gui::runtime::{exec_single_sql, query_result_to_cells, run_sql_multi, tokio_rt};
 use crate::gui::state::{
-    LoadingScope, ModalState, PendingQueryDelete, PendingQueryUpdate, QueryCellEdit,
+    LoadingScope, ModalState, NoticeTone, PendingQueryDelete, PendingQueryUpdate, QueryCellEdit,
     RowDeleteTarget, WorkspaceSession,
 };
 use crate::i18n::{t, t_str, tf, Msg};
@@ -280,6 +280,7 @@ impl AceApp {
         self.modal = Some(ModalState::Notice {
             title: title.into(),
             message,
+            tone: NoticeTone::Info,
         });
         cx.notify();
     }
@@ -623,10 +624,13 @@ impl AceApp {
                             if let Some(s) = this.session_by_tab_mut(tab_id) {
                                 s.status = t_str(Msg::UpdateDidNotMatchAnyRow).to_string();
                             }
-                            this.modal = Some(ModalState::Notice {
-                                title: t_str(Msg::UpdateDidNotChangeAnyRow).to_string(),
-                                message: t_str(Msg::UpdateZeroRowsReverted).to_string(),
-                            });
+                            if this.active_tab().id == tab_id {
+                                this.modal = Some(ModalState::Notice {
+                                    title: t_str(Msg::UpdateDidNotChangeAnyRow).to_string(),
+                                    message: t_str(Msg::UpdateZeroRowsReverted).to_string(),
+                                    tone: NoticeTone::Info,
+                                });
+                            }
                         }
                         Ok(_) => {
                             if let Some(s) = this.session_by_tab_mut(tab_id) {
@@ -652,13 +656,12 @@ impl AceApp {
                         }
                         Err(e) => {
                             this.restore_query_cell(row, col, original, cx);
-                            this.modal = Some(ModalState::Notice {
-                                title: t_str(Msg::UpdateFailedTitle).to_string(),
-                                message: e.to_string(),
-                            });
-                            if let Some(s) = this.session_by_tab_mut(tab_id) {
-                                s.status = tf(Msg::UpdateFailed, &[("error", &e.to_string())]);
-                            }
+                            this.show_error_notice_for_tab(
+                                tab_id,
+                                t_str(Msg::UpdateFailedTitle),
+                                e.user_message(),
+                                cx,
+                            );
                         }
                     }
                 }
@@ -1159,13 +1162,15 @@ impl AceApp {
                                     this.prefetch_query_edit_meta(tab_id, window, cx);
                                 }
                                 Some(Err(e)) => {
-                                    this.modal = Some(ModalState::Notice {
-                                        title: t_str(Msg::CannotDeleteRows).to_string(),
-                                        message: tf(
+                                    this.show_error_notice_for_tab(
+                                        tab_id,
+                                        t_str(Msg::CannotDeleteRows),
+                                        tf(
                                             Msg::DeleteRefreshFailed,
-                                            &[("error", &e.to_string())],
+                                            &[("error", e.user_message())],
                                         ),
-                                    });
+                                        cx,
+                                    );
                                 }
                                 None => {
                                     if let Some(existing) = s.query_results.get_mut(result_idx) {
@@ -1191,13 +1196,12 @@ impl AceApp {
                             }
                         }
                         Err(e) => {
-                            this.modal = Some(ModalState::Notice {
-                                title: t_str(Msg::CannotDeleteRows).to_string(),
-                                message: e.to_string(),
-                            });
-                            if let Some(s) = this.session_by_tab_mut(tab_id) {
-                                s.status = tf(Msg::ErrorWithMsg, &[("error", &e.to_string())]);
-                            }
+                            this.show_error_notice_for_tab(
+                                tab_id,
+                                t_str(Msg::CannotDeleteRows),
+                                e.user_message(),
+                                cx,
+                            );
                         }
                     }
                 }

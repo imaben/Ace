@@ -798,13 +798,12 @@ impl AceApp {
                         this.load_content_page(offset, window, cx);
                     }
                     Err(e) => {
-                        this.modal = Some(ModalState::Notice {
-                            title: t_str(Msg::CannotDeleteRows).to_string(),
-                            message: e.to_string(),
-                        });
-                        if let Some(s) = this.session_by_tab_mut(tab_id) {
-                            s.status = tf(Msg::ErrorWithMsg, &[("error", &e.to_string())]);
-                        }
+                        this.show_error_notice_for_tab(
+                            tab_id,
+                            t_str(Msg::CannotDeleteRows),
+                            e.user_message(),
+                            cx,
+                        );
                     }
                 }
                 cx.notify();

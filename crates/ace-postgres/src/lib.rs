@@ -1,6 +1,7 @@
 //! PostgreSQL driver (phase 7).
 
 mod connection;
+mod decode;
 mod driver;
 mod queries;
 

@@ -425,6 +425,12 @@ pub struct EntireTableExport {
     pub total_count: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeTone {
+    Info,
+    Error,
+}
+
 pub enum ModalState {
     Confirm {
         title: String,
@@ -448,6 +454,7 @@ pub enum ModalState {
     Notice {
         title: String,
         message: String,
+        tone: NoticeTone,
     },
     FieldEditor {
         row: usize,
