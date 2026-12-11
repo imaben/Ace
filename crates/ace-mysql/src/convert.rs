@@ -44,8 +44,8 @@ pub fn column_meta(col: &Column) -> ResultColumn {
 pub fn row_to_values(row: Row) -> Vec<Value> {
     let cols = row.columns_ref();
     let mut out = Vec::with_capacity(cols.len());
-    for i in 0..cols.len() {
-        let col_type = cols[i].column_type();
+    for (i, col) in cols.iter().enumerate() {
+        let col_type = col.column_type();
         let v: Option<Mv> = row.get(i);
         out.push(mysql_value_to_ace_typed(v.unwrap_or(Mv::NULL), col_type));
     }

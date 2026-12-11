@@ -354,7 +354,7 @@ define_messages! {
     EngineMysql => { en: "MySQL", zh: "MySQL" },
     EngineMariaDb => { en: "MariaDB", zh: "MariaDB" },
     EnginePostgres => { en: "PG", zh: "PG" },
-    EngineKingbase => { en: "Kingbase", zh: "kingbase" },
+    EngineKingbase => { en: "Kingbase", zh: "Kingbase" },
     EngineSqlite => { en: "SQLite", zh: "SQLite" },
     EngineBadgeKingbase => { en: "KB", zh: "金仓" },
     Encoding => { en: "Encoding", zh: "编码" },
