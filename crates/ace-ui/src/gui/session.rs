@@ -12,7 +12,7 @@ use crate::gui::runtime::{
 use crate::gui::sql_complete::{ColumnHint, SchemaCatalog, SqlCompletionProvider};
 use crate::gui::sql_highlight::sql_highlighter_factory;
 use crate::gui::state::{
-    LoadingScope, LoadingTracker, QueryDrawerTab, WorkspaceSession,
+    LoadingScope, LoadingTracker, ModalState, QueryDrawerTab, WorkspaceSession,
 };
 use crate::gui::window_tabs::{snapshot_for_duplicate, DuplicateTabSnapshot};
 use crate::i18n::{filter_ops_localized, t, t_str, tf, Msg};
@@ -912,6 +912,25 @@ impl AceApp {
         if let Some(s) = self.active_tab_mut().session.as_mut() {
             s.status = msg.into();
         }
+        cx.notify();
+    }
+
+    /// Show a blocking notice for failed actions. Status text alone is easy to miss.
+    pub(crate) fn show_error_notice(
+        &mut self,
+        title: impl Into<String>,
+        error: impl std::fmt::Display,
+        cx: &mut Context<Self>,
+    ) {
+        let title = title.into();
+        let detail = crate::gui::ddl_messages::format_query_error(&error.to_string());
+        if let Some(s) = self.active_tab_mut().session.as_mut() {
+            s.status = format!("{title}: {detail}");
+        }
+        self.modal = Some(ModalState::Notice {
+            title,
+            message: detail,
+        });
         cx.notify();
     }
 

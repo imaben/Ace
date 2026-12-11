@@ -178,7 +178,9 @@ impl AceApp {
                             s.status = tf(Msg::CreatedDatabase, &[("db", &db_name)]);
                             this.refresh_databases_and_tables(window, cx);
                         }
-                        Err(e) => s.status = tf(Msg::CreateDbFailed, &[("error", &e.to_string())]),
+                        Err(e) => {
+                            this.show_error_notice(t_str(Msg::CreateDatabase), &e, cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -307,10 +309,7 @@ impl AceApp {
         let sqls = match ace_sql::create_table_sqls(&spec) {
             Ok(sqls) => sqls,
             Err(e) => {
-                self.set_session_status(
-                    tf(Msg::CreateTableFailed, &[("error", &e.to_string())]),
-                    cx,
-                );
+                self.show_error_notice(t_str(Msg::CreateTable), e.to_string(), cx);
                 return;
             }
         };
@@ -343,7 +342,7 @@ impl AceApp {
                             this.select_table(tbl, window, cx);
                         }
                         Err(e) => {
-                            s.status = tf(Msg::CreateTableFailed, &[("error", &e.to_string())]);
+                            this.show_error_notice(t_str(Msg::CreateTable), &e, cx);
                         }
                     }
                 }
@@ -413,7 +412,9 @@ impl AceApp {
                             schema = s.object_schema().to_string();
                             renamed = true;
                         }
-                        Err(e) => s.status = tf(Msg::RenameFailed, &[("error", &e.to_string())]),
+                        Err(e) => {
+                            this.show_error_notice(t_str(Msg::Rename), &e, cx);
+                        }
                     }
                 }
                 if renamed {
@@ -586,7 +587,7 @@ impl AceApp {
                             this.select_table(new_tbl, window, cx);
                         }
                         Err(e) => {
-                            s.status = tf(Msg::DuplicateTableFailed, &[("error", &e.to_string())])
+                            this.show_error_notice(t_str(Msg::DuplicateTableEllipsis), &e, cx);
                         }
                     }
                 }
@@ -705,10 +706,13 @@ impl AceApp {
             move |this, _, ev: &SelectEvent<SearchableVec<SelectOption>>, window, cx| {
                 if let SelectEvent::Confirm(Some(typ)) = ev {
                     let typ = typ.to_string();
-                    if read_input_val(&length, cx).trim().is_empty() {
-                        if let Some(def) = default_length_for(&typ) {
-                            set_input_val(&length, def, window, cx);
-                        }
+                    // Always reset length on type change. Keeping VARCHAR's 255
+                    // when switching to TIMESTAMP produced TIMESTAMP(255) and
+                    // failed on Postgres/Kingbase (max precision 6).
+                    if let Some(def) = default_length_for(&typ) {
+                        set_input_val(&length, def, window, cx);
+                    } else {
+                        set_input_val(&length, "", window, cx);
                     }
                     set_input_placeholder(&length, length_placeholder(&typ), window, cx);
                     this.refresh_edit_column_collations(window, cx);
@@ -985,7 +989,7 @@ impl AceApp {
                     return;
                 }
                 Err(e) => {
-                    self.set_session_status(tf(Msg::SqlError, &[("error", &e.to_string())]), cx);
+                    self.show_error_notice(t_str(Msg::SaveColumn), e.to_string(), cx);
                     return;
                 }
             }
@@ -993,7 +997,7 @@ impl AceApp {
             match ace_sql::add_column_sqls(engine_kind, s.object_schema(), &table, &spec) {
                 Ok(sqls) => sqls,
                 Err(e) => {
-                    self.set_session_status(tf(Msg::SqlError, &[("error", &e.to_string())]), cx);
+                    self.show_error_notice(t_str(Msg::AddColumn), e.to_string(), cx);
                     return;
                 }
             }
@@ -1536,7 +1540,9 @@ impl AceApp {
                             s.status = ok_msg.into();
                             this.reload_selected_table(window, cx);
                         }
-                        Err(e) => s.status = tf(Msg::SqlError, &[("error", &e.to_string())]),
+                        Err(e) => {
+                            this.show_error_notice(t_str(Msg::OperationFailed), &e, cx);
+                        }
                     }
                 }
                 cx.notify();

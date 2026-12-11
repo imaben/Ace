@@ -189,13 +189,24 @@ impl AceApp {
 
             ModalState::Notice { title, message } => modal_shell(
                 title.clone(),
-                px(480.),
+                px(520.),
                 p,
                 cx,
                 div()
-                    .text_xs()
-                    .text_color(p.text_secondary)
-                    .child(message.clone())
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w_full()
+                            .p_3()
+                            .rounded_md()
+                            .bg(p.danger_subtle)
+                            .text_sm()
+                            .text_color(p.danger)
+                            .child(message.clone()),
+                    )
                     .into_any_element(),
                 h_flex()
                     .w_full()

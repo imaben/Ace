@@ -184,6 +184,93 @@ fn pg_time_micros_to_naive(micros: i64) -> Option<NaiveTime> {
     NaiveTime::from_hms_nano_opt(hours, mins, secs, nanos)
 }
 
+fn text_like_value(raw: &[u8]) -> Value {
+    match String::from_utf8(raw.to_vec()) {
+        Ok(s) => Value::String(s),
+        Err(_) => Value::Bytes(raw.to_vec()),
+    }
+}
+
+/// Decode PostgreSQL/Kingbase `numeric`/`decimal` binary into a decimal string.
+fn pg_numeric_to_string(raw: &[u8]) -> Option<String> {
+    if raw.len() < 8 {
+        return None;
+    }
+    let ndigits = usize::try_from(i16::from_be_bytes(raw[0..2].try_into().ok()?)).ok()?;
+    let weight = i32::from(i16::from_be_bytes(raw[2..4].try_into().ok()?));
+    let sign = u16::from_be_bytes(raw[4..6].try_into().ok()?);
+    let dscale = usize::try_from(i16::from_be_bytes(raw[6..8].try_into().ok()?)).ok()?;
+
+    const NUMERIC_NEG: u16 = 0x4000;
+    const NUMERIC_NAN: u16 = 0xC000;
+    const NUMERIC_PINF: u16 = 0xD000;
+    const NUMERIC_NINF: u16 = 0xF000;
+
+    match sign {
+        NUMERIC_NAN => return Some("NaN".into()),
+        NUMERIC_PINF => return Some("Infinity".into()),
+        NUMERIC_NINF => return Some("-Infinity".into()),
+        _ => {}
+    }
+
+    if ndigits == 0 {
+        if dscale == 0 {
+            return Some("0".into());
+        }
+        return Some(format!("0.{}", "0".repeat(dscale)));
+    }
+    if raw.len() < 8 + ndigits * 2 {
+        return None;
+    }
+
+    // weight -> base-10000 digit (0..=9999)
+    let mut by_weight = HashMap::with_capacity(ndigits);
+    for i in 0..ndigits {
+        let off = 8 + i * 2;
+        let digit = i16::from_be_bytes(raw[off..off + 2].try_into().ok()?);
+        by_weight.insert(weight - i as i32, digit);
+    }
+
+    let mut int_part = String::new();
+    for w in (0..=weight.max(0)).rev() {
+        let d = i32::from(*by_weight.get(&w).unwrap_or(&0));
+        if int_part.is_empty() {
+            if d != 0 || w == 0 {
+                int_part.push_str(&d.to_string());
+            }
+        } else {
+            int_part.push_str(&format!("{d:04}"));
+        }
+    }
+    if int_part.is_empty() {
+        int_part.push('0');
+    }
+
+    let mut frac_part = String::new();
+    if dscale > 0 {
+        let frac_groups = dscale.div_ceil(4) as i32;
+        for w in (-frac_groups..=-1).rev() {
+            let d = i32::from(*by_weight.get(&w).unwrap_or(&0));
+            frac_part.push_str(&format!("{d:04}"));
+        }
+        while frac_part.len() < dscale {
+            frac_part.push('0');
+        }
+        frac_part.truncate(dscale);
+    }
+
+    let mut out = String::new();
+    if sign == NUMERIC_NEG {
+        out.push('-');
+    }
+    out.push_str(&int_part);
+    if dscale > 0 {
+        out.push('.');
+        out.push_str(&frac_part);
+    }
+    Some(out)
+}
+
 /// Decode Kingbase / alternate-OID types by type name using PG binary layouts.
 fn decode_raw_by_typename(type_name: &str, raw: &[u8]) -> Option<Value> {
     match type_name {
@@ -202,10 +289,14 @@ fn decode_raw_by_typename(type_name: &str, raw: &[u8]) -> Option<Value> {
             let micros = i64::from_be_bytes(raw.try_into().ok()?);
             pg_time_micros_to_naive(micros).map(Value::Time)
         }
-        "longtext" | "mediumtext" | "tinytext" | "clob" => match String::from_utf8(raw.to_vec()) {
-            Ok(s) => Some(Value::String(s)),
-            Err(_) => Some(Value::Bytes(raw.to_vec())),
-        },
+        "numeric" | "decimal" => pg_numeric_to_string(raw).map(Value::String),
+        // Kingbase byte-oriented string types share text/varchar wire bytes.
+        "varcharbyte" | "bpcharbyte" | "longtext" | "mediumtext" | "tinytext" | "clob" => {
+            Some(text_like_value(raw))
+        }
+        name if name.contains("char") || name.contains("text") || name.contains("varchar") => {
+            Some(text_like_value(raw))
+        }
         _ => None,
     }
 }
@@ -772,7 +863,7 @@ impl Connection for PostgresConnection {
         let rows = client
             .query(sql, &[])
             .await
-            .map_err(|e| AceError::Query(e.to_string()))?;
+            .map_err(|e| map_pg_error("execute", e))?;
         let columns = if let Some(first) = rows.first() {
             (0..first.columns().len())
                 .map(|i| {
@@ -906,6 +997,23 @@ mod tests {
         assert_eq!(
             dt.map(|v| v.to_string()).as_deref(),
             Some("2025-08-04 09:25:55")
+        );
+    }
+
+    #[test]
+    fn decodes_varcharbyte_utf8_and_numeric() {
+        assert_eq!(
+            decode_raw_by_typename("varcharbyte", "区块链实训室".as_bytes()),
+            Some(Value::String("区块链实训室".into()))
+        );
+        assert_eq!(
+            decode_raw_by_typename("bpcharbyte", b"12062"),
+            Some(Value::String("12062".into()))
+        );
+        // Live sample numeric 669
+        assert_eq!(
+            decode_raw_by_typename("numeric", &[0, 1, 0, 0, 0, 0, 0, 0, 2, 157]),
+            Some(Value::String("669".into()))
         );
     }
 

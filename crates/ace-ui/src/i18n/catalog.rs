@@ -256,6 +256,7 @@ define_messages! {
     UpdatedTableComment => { en: "Updated table comment", zh: "已更新表注释" },
     ApplyingSchemaChange => { en: "Applying schema change…", zh: "正在应用结构更改…" },
     SqlError => { en: "SQL error: {error}", zh: "SQL 错误：{error}" },
+    OperationFailed => { en: "Operation failed", zh: "操作失败" },
     DroppingDatabase => { en: "Dropping database…", zh: "正在删除数据库…" },
     DropDbFailed => { en: "Drop DB failed: {error}", zh: "删除数据库失败：{error}" },
     DroppingTable => { en: "Dropping table…", zh: "正在删除表…" },

@@ -4,8 +4,8 @@
 //! PostgreSQL, and SQLite do not share a hardcoded MySQL-shaped statement.
 
 use crate::schema::{
-    is_mysql_family, optional_value, type_is_numeric, ColumnSpec, TableCreateSpec,
-    CUSTOM_TYPE_OPTION,
+    is_mysql_family, normalize_type_name, optional_value, type_accepts_length, type_is_numeric,
+    ColumnSpec, TableCreateSpec, CUSTOM_TYPE_OPTION,
 };
 use ace_core::EngineKind;
 
@@ -350,10 +350,16 @@ pub fn format_data_type(engine: EngineKind, col: &ColumnSpec) -> String {
     if typ.is_empty() {
         return typ;
     }
-    if let Some(len) = optional_value(col.length.as_deref()) {
-        typ.push('(');
-        typ.push_str(&len);
-        typ.push(')');
+    // Only attach length/precision when the type accepts it. Leftover form
+    // values like VARCHAR's 255 must not become TIMESTAMP(255).
+    if type_accepts_length(engine, &col.data_type) {
+        if let Some(len) = optional_value(col.length.as_deref()) {
+            if let Some(len) = sanitize_type_length(&col.data_type, &len) {
+                typ.push('(');
+                typ.push_str(&len);
+                typ.push(')');
+            }
+        }
     }
     if is_mysql_family(engine) && type_is_numeric(engine, &col.data_type) {
         if col.unsigned {
@@ -364,6 +370,35 @@ pub fn format_data_type(engine: EngineKind, col: &ColumnSpec) -> String {
         }
     }
     typ
+}
+
+/// Drop or clamp form length values that would produce invalid DDL.
+fn sanitize_type_length(data_type: &str, length: &str) -> Option<String> {
+    let typ = normalize_type_name(data_type).to_ascii_lowercase();
+    let trimmed = length.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match typ.as_str() {
+        "time"
+        | "timetz"
+        | "time without time zone"
+        | "time with time zone"
+        | "timestamp"
+        | "timestamptz"
+        | "timestamp without time zone"
+        | "timestamp with time zone"
+        | "datetime"
+        | "interval" => {
+            // Precision is fractional seconds, max 6. A leftover "255" from
+            // VARCHAR must be ignored rather than emitted.
+            match trimmed.parse::<u32>() {
+                Ok(n) if n <= 6 => Some(trimmed.to_string()),
+                _ => None,
+            }
+        }
+        _ => Some(trimmed.to_string()),
+    }
 }
 
 fn column_def(engine: EngineKind, col: &ColumnSpec) -> String {
@@ -1189,6 +1224,29 @@ mod tests {
             sqls[0],
             "ALTER TABLE \"public\".\"items\" ADD COLUMN \"title\" VARCHAR(120) COLLATE \"C\" NOT NULL DEFAULT 'n/a'"
         );
+
+        // Leftover VARCHAR length must not become TIMESTAMP(255).
+        let ts = ColumnSpec {
+            name: "ts".into(),
+            data_type: "TIMESTAMP".into(),
+            length: Some("255".into()),
+            nullable: true,
+            ..ColumnSpec::default()
+        };
+        let sql = &add_column_sqls(EngineKind::Kingbase, "public", "test", &ts).unwrap()[0];
+        assert_eq!(
+            sql,
+            "ALTER TABLE \"public\".\"test\" ADD COLUMN \"ts\" TIMESTAMP"
+        );
+        let ts6 = ColumnSpec {
+            name: "ts".into(),
+            data_type: "TIMESTAMP".into(),
+            length: Some("6".into()),
+            nullable: true,
+            ..ColumnSpec::default()
+        };
+        let sql6 = &add_column_sqls(EngineKind::Postgres, "public", "test", &ts6).unwrap()[0];
+        assert!(sql6.contains("TIMESTAMP(6)"));
         assert_eq!(
             sqls[1],
             "COMMENT ON COLUMN \"public\".\"items\".\"title\" IS 'hello'"
