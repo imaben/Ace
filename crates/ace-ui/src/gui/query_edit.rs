@@ -3,6 +3,8 @@
 use crate::gui::data_grid::GridCell;
 use crate::gui::root::{new_input, read_input_val, set_input_val, AceApp};
 use crate::gui::runtime::{exec_single_sql, query_result_to_cells, run_sql_multi, tokio_rt};
+use ace_core::AceError;
+use ace_driver::query::CancelToken;
 use crate::gui::state::{
     LoadingScope, ModalState, NoticeTone, PendingQueryDelete, PendingQueryUpdate, QueryCellEdit,
     RowDeleteTarget, WorkspaceSession,
@@ -51,24 +53,27 @@ impl AceApp {
         let conn = s.conn.clone();
         let session_id = s.info.id.to_string();
         let sql_history = sql_to_run.clone();
+        let cancel = CancelToken::new();
         if let Some(s) = self.active_tab_mut().session.as_mut() {
             s.loading
                 .begin(LoadingScope::Query, t_str(Msg::RunningQuery));
             s.main_tab = MainViewTab::CustomQuery;
             s.query_error = None;
             s.query_message = t_str(Msg::Running).to_string();
+            s.active_cancel = Some(cancel.child());
         }
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
             let res = tokio_rt()
-                .spawn(async move { run_sql_multi(&conn, &sql_to_run).await })
+                .spawn(async move { run_sql_multi(&conn, &sql_to_run, cancel).await })
                 .await
                 .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
 
             this.update_in(cx, |this, window, cx| {
                 if let Some(s) = this.session_by_tab_mut(tab_id) {
                     s.loading.end(LoadingScope::Query);
+                    s.active_cancel = None;
                     match res {
                         Ok(out) => {
                             let ms = out.total_duration_ms;
@@ -145,6 +150,11 @@ impl AceApp {
                                 );
                                 this.query_history = store.recent(50).unwrap_or_default();
                             }
+                        }
+                        Err(AceError::Cancelled) => {
+                            s.query_error = None;
+                            s.query_message = t_str(Msg::QueryCancelled).to_string();
+                            s.status = t_str(Msg::QueryCancelled).to_string();
                         }
                         Err(e) => {
                             let err_s = e.to_string();
@@ -1094,23 +1104,27 @@ impl AceApp {
         let refresh_conn = s.conn.clone();
         let sql_clone = sql.clone();
         let row_count = row_indexes.len();
+        let cancel = CancelToken::new();
         if let Some(s) = self.active_tab_mut().session.as_mut() {
             s.loading
                 .begin(LoadingScope::Query, t_str(Msg::DeletingRows));
             s.status = t_str(Msg::DeletingRows).to_string();
+            s.active_cancel = Some(cancel.child());
         }
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
             let delete_res = tokio_rt()
-                .spawn(async move { run_sql_multi(&conn, &sql_clone).await })
+                .spawn(async move { run_sql_multi(&conn, &sql_clone, cancel.child()).await })
                 .await
                 .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
 
             let refresh_res = match (&delete_res, source_sql.clone()) {
                 (Ok(_), Some(source)) => Some(
                     tokio_rt()
-                        .spawn(async move { run_sql_multi(&refresh_conn, &source).await })
+                        .spawn(async move {
+                            run_sql_multi(&refresh_conn, &source, CancelToken::new()).await
+                        })
                         .await
                         .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string()))),
                 ),
@@ -1120,6 +1134,7 @@ impl AceApp {
             this.update_in(cx, |this, window, cx| {
                 if let Some(s) = this.session_by_tab_mut(tab_id) {
                     s.loading.end(LoadingScope::Query);
+                    s.active_cancel = None;
                     match delete_res {
                         Ok(_) => {
                             s.status =

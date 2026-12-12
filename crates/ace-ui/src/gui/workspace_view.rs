@@ -3,7 +3,9 @@
 //! and the collapsible bottom SQL Query Console.
 
 use crate::gui::design::CONTROL_SIZE;
-use crate::gui::loading::{loading_inline, loading_pane, loading_pane_empty};
+use crate::gui::loading::{
+    loading_inline_with_action, loading_pane, loading_pane_empty, loading_pane_with_action,
+};
 use crate::gui::root::apply_locale;
 use crate::gui::root::AceApp;
 use crate::gui::shortcuts::mod_shortcut;
@@ -502,10 +504,9 @@ impl AceApp {
                 }),
             ))
             .child(div().flex_1())
-            // Status summary / active loading pill
-            .child(if session.loading.is_any() {
-                loading_inline(session.loading.active_label().to_string(), p)
-            } else {
+            // Status summary — content/query loading feedback lives in the pane badge,
+            // so the toolbar stays a plain status line and avoids duplicate spinners.
+            .child(
                 div()
                     .max_w(px(240.))
                     .overflow_hidden()
@@ -513,9 +514,8 @@ impl AceApp {
                     .whitespace_nowrap()
                     .text_size(px(11.))
                     .text_color(p.text_muted)
-                    .child(session.status.clone())
-                    .into_any_element()
-            })
+                    .child(session.status.clone()),
+            )
             .child(div().w(px(1.)).h(px(20.)).bg(p.hairline))
             // Right utility icons (Console, Export, Import, Server Tools, Disconnect)
             .child(
@@ -1147,19 +1147,31 @@ impl AceApp {
                     }),
             )
             // Main Virtualized DataTable (scoped non-blocking loading indicator)
-            .child(
-                div().flex_1().min_h_0().w_full().child(loading_pane(
+            .child({
+                let stop = (content_loading && session.active_cancel.is_some()).then(|| {
+                    Button::new("cnt-stop-query")
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(Lucide::CircleStop).size(px(12.)).text_color(p.danger))
+                        .label(t(Msg::StopQuery))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.cancel_active_work(window, cx);
+                        }))
+                        .into_any_element()
+                });
+                div().flex_1().min_h_0().w_full().child(loading_pane_with_action(
                     "content-rows-loading",
                     content_loading,
                     loaded == 0,
                     t(Msg::LoadingRows),
                     p,
+                    stop,
                     DataTable::new(&session.content_table)
                         .stripe(true)
                         .bordered(false)
                         .small(),
-                )),
-            )
+                ))
+            })
             // Inline Cell Inspector / Editor bar (appears when a cell is selected — full width!)
             .when_some(selected_cell_info, |el, (label, mode)| {
                 let (expand_icon, badge) = match mode {
@@ -2005,7 +2017,26 @@ impl AceApp {
                     )
                     .child(div().flex_1())
                     .child(if query_loading {
-                        loading_inline("Running query…", p)
+                        let can_stop = session.active_cancel.is_some();
+                        loading_inline_with_action(
+                            t(Msg::RunningQuery),
+                            p,
+                            can_stop.then(|| {
+                                Button::new("qry-stop")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(
+                                        Icon::new(Lucide::CircleStop)
+                                            .size(px(12.))
+                                            .text_color(p.danger),
+                                    )
+                                    .label(t(Msg::StopQuery))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.cancel_active_work(window, cx);
+                                    }))
+                                    .into_any_element()
+                            }),
+                        )
                     } else {
                         div()
                             .text_size(px(11.))

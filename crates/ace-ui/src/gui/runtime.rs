@@ -581,6 +581,7 @@ pub async fn fetch_table_page(
     offset: usize,
     order_by: Option<&str>,
     where_clause: Option<&str>,
+    cancel: CancelToken,
 ) -> AceResult<TablePageData> {
     let raw_result = if limit == 0 {
         let mut sql = conn.dialect().select_all_sql(database, table, where_clause);
@@ -588,7 +589,7 @@ pub async fn fetch_table_page(
             sql.push_str(" ORDER BY ");
             sql.push_str(order);
         }
-        conn.execute(&sql, QueryOptions::default(), CancelToken::new())
+        conn.execute(&sql, QueryOptions::default(), cancel.child())
             .await?
     } else {
         conn.fetch_page(
@@ -598,7 +599,7 @@ pub async fn fetch_table_page(
             order_by,
             limit,
             offset,
-            CancelToken::new(),
+            cancel.child(),
         )
         .await?
     };
@@ -854,7 +855,11 @@ pub struct MultiQueryOutput {
     pub statement_count: usize,
 }
 
-pub async fn run_sql_multi(conn: &Arc<dyn Connection>, sql: &str) -> AceResult<MultiQueryOutput> {
+pub async fn run_sql_multi(
+    conn: &Arc<dyn Connection>,
+    sql: &str,
+    cancel: CancelToken,
+) -> AceResult<MultiQueryOutput> {
     let statements: Vec<String> = ace_sql::split_statements(sql)
         .into_iter()
         .map(|s| s.sql)
@@ -871,11 +876,7 @@ pub async fn run_sql_multi(conn: &Arc<dyn Connection>, sql: &str) -> AceResult<M
     }
     let count = statements.len();
     let results = conn
-        .execute_many(
-            &statements,
-            QueryOptions::default(),
-            CancelToken::new(),
-        )
+        .execute_many(&statements, QueryOptions::default(), cancel.child())
         .await?;
     let total_affected = results.iter().map(|r| r.affected_rows).sum();
     let total_duration_ms = results.iter().map(|r| r.duration_ms).sum();
@@ -1104,12 +1105,12 @@ mod query_limit_tests {
         };
         let conn: Arc<dyn Connection> =
             Arc::new(ace_sqlite::SqliteConnection::connect(&info).await.unwrap());
-        run_sql_multi(&conn, "CREATE TABLE sample (id INTEGER); WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<2501) INSERT INTO sample SELECT n FROM numbers;").await.unwrap();
-        let result = run_sql_multi(&conn, "SELECT * FROM sample ORDER BY id")
+        run_sql_multi(&conn, "CREATE TABLE sample (id INTEGER); WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<2501) INSERT INTO sample SELECT n FROM numbers;", CancelToken::new()).await.unwrap();
+        let result = run_sql_multi(&conn, "SELECT * FROM sample ORDER BY id", CancelToken::new())
             .await
             .unwrap();
         assert_eq!(result.results[0].rows.len(), 2501);
-        let limited = run_sql_multi(&conn, "SELECT * FROM sample ORDER BY id LIMIT 3")
+        let limited = run_sql_multi(&conn, "SELECT * FROM sample ORDER BY id LIMIT 3", CancelToken::new())
             .await
             .unwrap();
         assert_eq!(limited.results[0].rows.len(), 3);
@@ -1121,7 +1122,7 @@ mod query_limit_tests {
             "main".into(),
             None,
         ));
-        let page = fetch_table_page(&conn, "main", "sample", 3, 3, Some("id"), None)
+        let page = fetch_table_page(&conn, "main", "sample", 3, 3, Some("id"), None, CancelToken::new())
             .await
             .unwrap();
         assert_eq!(page.raw_result.rows.len(), 3);
@@ -1133,11 +1134,11 @@ mod query_limit_tests {
             "a page should only execute its limited SELECT"
         );
         assert!(!console.as_text().to_uppercase().contains("COUNT("));
-        let tail = fetch_table_page(&conn, "main", "sample", 1000, 2000, Some("id"), None)
+        let tail = fetch_table_page(&conn, "main", "sample", 1000, 2000, Some("id"), None, CancelToken::new())
             .await
             .unwrap();
         assert_eq!(tail.total_count, Some(2501));
-        let empty = fetch_table_page(&conn, "main", "sample", 1000, 3000, None, None)
+        let empty = fetch_table_page(&conn, "main", "sample", 1000, 3000, None, None, CancelToken::new())
             .await
             .unwrap();
         assert_eq!(empty.total_count, None);
@@ -1149,6 +1150,7 @@ mod query_limit_tests {
             0,
             Some("id DESC"),
             Some("id > 2"),
+            CancelToken::new(),
         )
         .await
         .unwrap();

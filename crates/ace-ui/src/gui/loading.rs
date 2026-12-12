@@ -47,6 +47,15 @@ pub fn loading_bar(id: impl Into<ElementId>, p: Palette) -> AnyElement {
 
 /// Compact inline spinner + label (for toolbars, footers, buttons, and modal status lines).
 pub fn loading_inline(label: impl Into<SharedString>, p: Palette) -> AnyElement {
+    loading_inline_with_action(label, p, None)
+}
+
+/// Inline loading chip with an optional trailing action (e.g. Stop).
+pub fn loading_inline_with_action(
+    label: impl Into<SharedString>,
+    p: Palette,
+    action: Option<AnyElement>,
+) -> AnyElement {
     let text: SharedString = label.into();
     h_flex()
         .gap(px(6.))
@@ -64,12 +73,22 @@ pub fn loading_inline(label: impl Into<SharedString>, p: Palette) -> AnyElement 
                 .whitespace_nowrap()
                 .child(text),
         )
+        .children(action)
         .into_any_element()
 }
 
 /// Non-blocking floating pill anchored at the top-right corner of a loading panel.
 /// Keeps existing rows/content readable and never blocks the rest of the window.
 pub fn loading_floating_badge(label: impl Into<SharedString>, p: Palette) -> AnyElement {
+    loading_floating_badge_with_action(label, p, None)
+}
+
+/// Floating loading pill with an optional trailing action (e.g. Stop).
+pub fn loading_floating_badge_with_action(
+    label: impl Into<SharedString>,
+    p: Palette,
+    action: Option<AnyElement>,
+) -> AnyElement {
     let text: SharedString = label.into();
     h_flex()
         .gap(px(6.))
@@ -90,6 +109,7 @@ pub fn loading_floating_badge(label: impl Into<SharedString>, p: Palette) -> Any
                 .whitespace_nowrap()
                 .child(text),
         )
+        .children(action)
         .into_any_element()
 }
 
@@ -98,6 +118,15 @@ pub fn loading_pane_empty(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     p: Palette,
+) -> AnyElement {
+    loading_pane_empty_with_action(id, label, p, None)
+}
+
+fn loading_pane_empty_with_action(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    p: Palette,
+    action: Option<AnyElement>,
 ) -> AnyElement {
     let bar_id: ElementId = id.into();
     let text: SharedString = label.into();
@@ -147,7 +176,7 @@ pub fn loading_pane_empty(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(loading_floating_badge(text, p)),
+                .child(loading_floating_badge_with_action(text, p, action)),
         )
         .into_any_element()
 }
@@ -166,6 +195,19 @@ pub fn loading_pane(
     p: Palette,
     content: impl IntoElement,
 ) -> AnyElement {
+    loading_pane_with_action(id, is_loading, is_empty, label, p, None, content)
+}
+
+/// Like [`loading_pane`], with an optional Stop (or other) action on the badge.
+pub fn loading_pane_with_action(
+    id: impl Into<ElementId>,
+    is_loading: bool,
+    is_empty: bool,
+    label: impl Into<SharedString>,
+    p: Palette,
+    action: Option<AnyElement>,
+    content: impl IntoElement,
+) -> AnyElement {
     if !is_loading {
         return div()
             .size_full()
@@ -176,7 +218,7 @@ pub fn loading_pane(
     }
 
     if is_empty {
-        return loading_pane_empty(id, label, p);
+        return loading_pane_empty_with_action(id, label, p, action);
     }
 
     div()
@@ -198,7 +240,7 @@ pub fn loading_pane(
                 .absolute()
                 .top(px(8.))
                 .right(px(12.))
-                .child(loading_floating_badge(label, p)),
+                .child(loading_floating_badge_with_action(label, p, action)),
         )
         .into_any_element()
 }

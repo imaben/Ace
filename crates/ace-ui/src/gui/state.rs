@@ -152,6 +152,8 @@ pub struct WorkspaceSession {
     pub status: String,
     pub loading: LoadingTracker,
     pub table_load_seq: u64,
+    /// Cancel handle for the in-flight content/query request (if any).
+    pub active_cancel: Option<ace_driver::query::CancelToken>,
     pub(crate) subscriptions: Vec<Subscription>,
 }
 

@@ -22,6 +22,7 @@ use ace_core::{
     SslOptions, TimeZoneMode, VaultOptions,
 };
 use ace_driver::meta::{TableMeta, TriggerMeta};
+use ace_driver::query::CancelToken;
 use ace_sql::database_switch_reconnects;
 use ace_store::{save_password, HistoryStore};
 use gpui_kit::component::input::{EditorState, InputEvent};
@@ -593,6 +594,7 @@ impl AceApp {
             status: bundle.status,
             loading: LoadingTracker::default(),
             table_load_seq: 0,
+            active_cancel: None,
             subscriptions: Vec::new(),
         };
         Self::bind_workspace_session(tab_id, &mut session, window, cx);
@@ -1345,6 +1347,8 @@ impl AceApp {
         session.selected_trigger_row = None;
         session.table_load_seq = session.table_load_seq.wrapping_add(1);
         let seq = session.table_load_seq;
+        let cancel = CancelToken::new();
+        session.active_cancel = Some(cancel.child());
         session.loading.begin(
             LoadingScope::Structure,
             tf(Msg::LoadingTable, &[("table", &table)]),
@@ -1367,7 +1371,17 @@ impl AceApp {
         cx.spawn_in(window, async move |this, cx| {
             let content_res = tokio_rt()
                 .spawn(async move {
-                    fetch_table_page(&conn, &db, &tbl_b, page_size, 0, None, None).await
+                    fetch_table_page(
+                        &conn,
+                        &db,
+                        &tbl_b,
+                        page_size,
+                        0,
+                        None,
+                        None,
+                        cancel,
+                    )
+                    .await
                 })
                 .await
                 .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
@@ -1375,6 +1389,7 @@ impl AceApp {
             this.update_in(cx, |this, window, cx| {
                 if let Some(s) = this.session_by_tab_mut(tab_id) {
                     s.loading.end(LoadingScope::Content);
+                    s.active_cancel = None;
                     if s.table_load_seq != seq {
                         cx.notify();
                         return;
@@ -1404,6 +1419,9 @@ impl AceApp {
                                     ("count", &s.row_count_label()),
                                 ],
                             );
+                        }
+                        Err(ace_core::AceError::Cancelled) => {
+                            s.status = t_str(Msg::QueryCancelled).to_string();
                         }
                         Err(e) => {
                             s.status = tf(Msg::ContentError, &[("error", &e.to_string())]);
@@ -1518,6 +1536,41 @@ impl AceApp {
             String::new(),
         );
         crate::gui::root::open_connected_window(snapshot, cx);
+    }
+
+    /// Stop the in-flight content/query request: flip the cancel token, bump
+    /// load seq so late results are ignored, clear loading UI, and ask the
+    /// server to kill the backend query when supported.
+    pub(crate) fn cancel_active_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.active_tab_mut().session.as_mut() else {
+            return;
+        };
+        let Some(cancel) = session.active_cancel.take() else {
+            return;
+        };
+        cancel.cancel();
+        session.table_load_seq = session.table_load_seq.wrapping_add(1);
+        while session.loading.content() {
+            session.loading.end(LoadingScope::Content);
+        }
+        while session.loading.query() {
+            session.loading.end(LoadingScope::Query);
+        }
+        session.status = t_str(Msg::QueryCancelled).to_string();
+        if session.main_tab == MainViewTab::CustomQuery {
+            session.query_error = None;
+            session.query_message = t_str(Msg::QueryCancelled).to_string();
+        }
+        let conn = session.conn.clone();
+        cx.notify();
+
+        cx.spawn_in(window, async move |_this, _cx| {
+            let pid = conn.thread_id().await.ok().flatten();
+            if let Some(pid) = pid {
+                let _ = conn.kill_query(pid).await;
+            }
+        })
+        .detach();
     }
 }
 

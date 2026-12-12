@@ -885,6 +885,7 @@ gpui_kit::assets::icon_assets!(
         CircleAlert,
         CircleCheck,
         CirclePlay,
+        CircleStop,
         CircleX,
         Clock,
         Code,

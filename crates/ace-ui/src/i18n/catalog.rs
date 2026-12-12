@@ -483,6 +483,8 @@ define_messages! {
     ExportPlist => { en: "Export .plist", zh: "导出 .plist" },
     ImportPlist => { en: "Import .plist", zh: "导入 .plist" },
     KillQuery => { en: "Kill Query", zh: "终止查询" },
+    StopQuery => { en: "Stop", zh: "停止" },
+    QueryCancelled => { en: "Query cancelled.", zh: "查询已取消。" },
     KillConnection => { en: "Kill Connection", zh: "终止连接" },
     Refresh => { en: "Refresh", zh: "刷新" },
     LoadingProcesses => { en: "Loading processes…", zh: "正在加载进程…" },

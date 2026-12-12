@@ -41,6 +41,10 @@ pub struct PostgresConnection {
     info: ConnectionInfo,
     client: Mutex<Client>,
     dialect: Arc<dyn Dialect>,
+    /// Cached `pg_backend_pid()` so self-cancel can target this session.
+    backend_pid: u32,
+    /// Protocol-level cancel handle that works without locking the busy client.
+    pg_cancel: tokio_postgres::CancelToken,
 }
 
 impl PostgresConnection {
@@ -78,11 +82,21 @@ impl PostgresConnection {
                 tracing::error!("postgres connection error: {e}");
             }
         });
+        let pg_cancel = client.cancel_token();
+        let backend_pid = client
+            .query_one("SELECT pg_backend_pid()", &[])
+            .await
+            .ok()
+            .and_then(|row| row.try_get::<_, i32>(0).ok())
+            .map(|pid| pid as u32)
+            .unwrap_or(0);
         Ok(Self {
             id: Uuid::new_v4(),
             info: info.clone(),
             client: Mutex::new(client),
             dialect: Arc::new(PostgresDialect::new(info.engine)),
+            backend_pid,
+            pg_cancel,
         })
     }
 }
@@ -407,10 +421,16 @@ impl Connection for PostgresConnection {
         }
         let started = Instant::now();
         let client = self.client.lock().await;
-        let rows = client
-            .query(sql, &[])
-            .await
-            .map_err(|e| map_pg_error("execute", e))?;
+        if cancel.is_cancelled() {
+            return Err(AceError::Cancelled);
+        }
+        let rows = client.query(sql, &[]).await.map_err(|e| {
+            if cancel.is_cancelled() {
+                AceError::Cancelled
+            } else {
+                map_pg_error("execute", e)
+            }
+        })?;
         let columns = if let Some(first) = rows.first() {
             (0..first.columns().len())
                 .map(|i| {
@@ -466,21 +486,62 @@ impl Connection for PostgresConnection {
     }
 
     async fn kill_query(&self, process_id: u64) -> AceResult<()> {
-        let client = self.client.lock().await;
-        client
-            .execute("SELECT pg_cancel_backend($1)", &[&(process_id as i32)])
-            .await
-            .map_err(|e| map_pg_error("kill query", e))?;
-        Ok(())
+        // Self-cancel must not take the busy client lock; use the protocol cancel token.
+        if self.backend_pid != 0 && process_id == u64::from(self.backend_pid) {
+            self.pg_cancel
+                .cancel_query(NoTls)
+                .await
+                .map_err(|e| map_pg_error("kill query", e))?;
+            return Ok(());
+        }
+        // Other backends: open a short-lived helper so we still work while primary is busy.
+        match Self::connect(&self.info).await {
+            Ok(helper) => {
+                let client = helper.client.lock().await;
+                client
+                    .execute("SELECT pg_cancel_backend($1)", &[&(process_id as i32)])
+                    .await
+                    .map_err(|e| map_pg_error("kill query", e))?;
+                Ok(())
+            }
+            Err(_) => {
+                let client = self.client.lock().await;
+                client
+                    .execute("SELECT pg_cancel_backend($1)", &[&(process_id as i32)])
+                    .await
+                    .map_err(|e| map_pg_error("kill query", e))?;
+                Ok(())
+            }
+        }
     }
 
     async fn kill_connection(&self, process_id: u64) -> AceResult<()> {
-        let client = self.client.lock().await;
-        client
-            .execute("SELECT pg_terminate_backend($1)", &[&(process_id as i32)])
-            .await
-            .map_err(|e| map_pg_error("kill connection", e))?;
-        Ok(())
+        match Self::connect(&self.info).await {
+            Ok(helper) => {
+                let client = helper.client.lock().await;
+                client
+                    .execute("SELECT pg_terminate_backend($1)", &[&(process_id as i32)])
+                    .await
+                    .map_err(|e| map_pg_error("kill connection", e))?;
+                Ok(())
+            }
+            Err(_) => {
+                let client = self.client.lock().await;
+                client
+                    .execute("SELECT pg_terminate_backend($1)", &[&(process_id as i32)])
+                    .await
+                    .map_err(|e| map_pg_error("kill connection", e))?;
+                Ok(())
+            }
+        }
+    }
+
+    async fn thread_id(&self) -> AceResult<Option<u64>> {
+        if self.backend_pid == 0 {
+            Ok(None)
+        } else {
+            Ok(Some(u64::from(self.backend_pid)))
+        }
     }
 
     async fn server_variables(&self) -> AceResult<HashMap<String, String>> {

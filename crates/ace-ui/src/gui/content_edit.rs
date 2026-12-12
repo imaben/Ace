@@ -12,6 +12,7 @@ use crate::gui::root::{new_input, new_textarea, read_input_val, set_input_val, A
 use crate::gui::runtime::{
     default_export_dir, exec_single_sql, fetch_table_page, run_sql_multi, tokio_rt,
 };
+use ace_driver::query::CancelToken;
 use crate::gui::state::{
     FieldEditorState, GeometryEditFormat, HexEditSubMode, JsonViewMode, LoadingScope, ModalState,
     PendingQueryDelete, RowDeleteTarget, RowEditorField, RowEditorModalState, WorkspaceSession,
@@ -66,6 +67,8 @@ impl AceApp {
         let sort_desc = s.sort_desc;
         s.table_load_seq = s.table_load_seq.wrapping_add(1);
         let seq = s.table_load_seq;
+        let cancel = CancelToken::new();
+        s.active_cancel = Some(cancel.child());
         s.loading
             .begin(LoadingScope::Content, t_str(Msg::LoadingRows));
         s.selected_cell = None;
@@ -82,6 +85,7 @@ impl AceApp {
                         offset,
                         order.as_deref(),
                         where_clause.as_deref(),
+                        cancel,
                     )
                     .await
                 })
@@ -91,6 +95,7 @@ impl AceApp {
             this.update_in(cx, |this, _window, cx| {
                 if let Some(s) = this.session_by_tab_mut(tab_id) {
                     s.loading.end(LoadingScope::Content);
+                    s.active_cancel = None;
                     if s.table_load_seq != seq {
                         cx.notify();
                         return;
@@ -125,6 +130,9 @@ impl AceApp {
                                     ("total", &s.row_count_label()),
                                 ],
                             );
+                        }
+                        Err(ace_core::AceError::Cancelled) => {
+                            s.status = t_str(Msg::QueryCancelled).to_string();
                         }
                         Err(e) => s.status = tf(Msg::ErrorWithMsg, &[("error", &e.to_string())]),
                     }
@@ -1738,15 +1746,20 @@ impl AceApp {
         cx.notify();
 
         let combined_sql = statements.join(";\n") + ";";
+        let cancel = CancelToken::new();
+        if let Some(s) = self.active_tab_mut().session.as_mut() {
+            s.active_cancel = Some(cancel.child());
+        }
         cx.spawn_in(window, async move |this, cx| {
             let res = tokio_rt()
-                .spawn(async move { run_sql_multi(&conn, &combined_sql).await })
+                .spawn(async move { run_sql_multi(&conn, &combined_sql, cancel).await })
                 .await
                 .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
 
             this.update_in(cx, |this, window, cx| {
                 if let Some(s) = this.session_by_tab_mut(tab_id) {
                     s.loading.end(LoadingScope::Content);
+                    s.active_cancel = None;
                     match res {
                         Ok(_) => {
                             s.status = if row_count == 1 {
@@ -2097,22 +2110,25 @@ impl AceApp {
         let offset = s.page_offset;
         let sql_clone = sql;
         let row_count = row_indexes.len();
+        let cancel = CancelToken::new();
         if let Some(s) = self.active_tab_mut().session.as_mut() {
             s.loading
                 .begin(LoadingScope::Content, t_str(Msg::DeletingRows));
             s.status = t_str(Msg::DeletingRows).to_string();
+            s.active_cancel = Some(cancel.child());
         }
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
             let delete_res = tokio_rt()
-                .spawn(async move { run_sql_multi(&conn, &sql_clone).await })
+                .spawn(async move { run_sql_multi(&conn, &sql_clone, cancel).await })
                 .await
                 .unwrap_or_else(|e| Err(ace_core::AceError::Query(e.to_string())));
 
             this.update_in(cx, |this, window, cx| {
                 if let Some(s) = this.session_by_tab_mut(tab_id) {
                     s.loading.end(LoadingScope::Content);
+                    s.active_cancel = None;
                 }
                 match delete_res {
                     Ok(_) => {

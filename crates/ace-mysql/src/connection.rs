@@ -25,6 +25,9 @@ pub struct MysqlConnection {
     /// Last successfully selected schema. Applied to overflow pool
     /// checkouts because `USE` only sticks on the connection that ran it.
     current_database: std::sync::Mutex<Option<String>>,
+    /// CONNECTION_ID of the conn currently inside `execute` (0 = idle).
+    /// Lets a sibling pool connection `KILL QUERY` the busy session.
+    active_thread_id: std::sync::atomic::AtomicU64,
 }
 
 impl MysqlConnection {
@@ -44,6 +47,7 @@ impl MysqlConnection {
             dialect: Arc::new(MysqlDialect),
             session: Mutex::new(None),
             current_database: std::sync::Mutex::new(current_database),
+            active_thread_id: std::sync::atomic::AtomicU64::new(0),
         };
         this.apply_session_settings(&mut conn).await?;
         *this.session.lock().await = Some(conn);
@@ -329,6 +333,10 @@ impl Connection for MysqlConnection {
         let max_rows = options.max_rows;
         let started = Instant::now();
         let mut conn = self.take_conn().await?;
+        if let Some(tid) = connection_id(&mut conn).await {
+            self.active_thread_id
+                .store(tid, std::sync::atomic::Ordering::SeqCst);
+        }
 
         let result = async {
             if cancel.is_cancelled() {
@@ -348,6 +356,9 @@ impl Connection for MysqlConnection {
                 .map_err(|e| AceError::Query(e.to_string()))?;
 
             for row in raw_rows {
+                if cancel.is_cancelled() {
+                    return Err(AceError::Cancelled);
+                }
                 if let Some(max) = max_rows {
                     if rows.len() >= max {
                         break;
@@ -373,6 +384,8 @@ impl Connection for MysqlConnection {
         }
         .await;
 
+        self.active_thread_id
+            .store(0, std::sync::atomic::Ordering::SeqCst);
         self.put_conn(conn).await;
         result
     }
@@ -462,26 +475,30 @@ impl Connection for MysqlConnection {
     }
 
     async fn thread_id(&self) -> AceResult<Option<u64>> {
-        let mut conn = self.take_conn().await?;
-        let result = async {
-            let row: Option<Row> = conn
-                .query_first("SELECT CONNECTION_ID()")
-                .await
-                .map_err(|e| AceError::Query(e.to_string()))?;
-            Ok(row.and_then(|r| {
-                let v = row_to_values(r);
-                match v.first() {
-                    Some(ace_core::Value::I64(i)) => Some(*i as u64),
-                    Some(ace_core::Value::U64(u)) => Some(*u),
-                    Some(ace_core::Value::String(s)) => s.parse().ok(),
-                    _ => None,
-                }
-            }))
+        let active = self
+            .active_thread_id
+            .load(std::sync::atomic::Ordering::SeqCst);
+        if active != 0 {
+            return Ok(Some(active));
         }
-        .await;
+        let mut conn = self.take_conn().await?;
+        let result = connection_id(&mut conn).await;
         self.put_conn(conn).await;
-        result
+        Ok(result)
     }
+}
+
+async fn connection_id(conn: &mut Conn) -> Option<u64> {
+    let row: Option<Row> = conn.query_first("SELECT CONNECTION_ID()").await.ok()?;
+    row.and_then(|r| {
+        let v = row_to_values(r);
+        match v.first() {
+            Some(ace_core::Value::I64(i)) => Some(*i as u64),
+            Some(ace_core::Value::U64(u)) => Some(*u),
+            Some(ace_core::Value::String(s)) => s.parse().ok(),
+            _ => None,
+        }
+    })
 }
 
 #[cfg(test)]
