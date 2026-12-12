@@ -26,6 +26,7 @@ pub mod sql_complete;
 pub mod sql_highlight;
 pub mod state;
 mod structure_ddl;
+mod sync;
 mod table_list_menu;
 pub mod theme;
 mod widgets;

@@ -32,6 +32,7 @@ impl AceApp {
 
         let card: AnyElement = self
             .render_confirm_modals(modal, p, cx)
+            .or_else(|| self.render_sync(modal, p, cx))
             .or_else(|| self.render_editor_modals(modal, p, cx))
             .or_else(|| self.render_structure_modals(modal, p, cx))
             .or_else(|| self.render_query_modals(modal, p, cx))

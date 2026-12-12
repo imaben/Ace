@@ -462,6 +462,19 @@ impl Connection for PostgresConnection {
         })
     }
 
+    async fn execute_bound(&self, sql: &str, values: &[ace_core::Value]) -> AceResult<u64> {
+        use tokio_postgres::types::ToSql;
+        // The sync projection uses PostgreSQL's text output and explicit input casts.
+        let text = values.iter().map(|value| match value {
+            ace_core::Value::Null => Ok(None),
+            ace_core::Value::String(s) => Ok(Some(s.as_str())),
+            _ => Err(AceError::msg("Expected a PostgreSQL text parameter")),
+        }).collect::<AceResult<Vec<_>>>()?;
+        let params: Vec<&(dyn ToSql + Sync)> = text.iter().map(|v| v as _).collect();
+        self.client.lock().await.execute(sql, &params).await
+            .map_err(|e| map_pg_error("bound write", e))
+    }
+
     async fn stream_query(
         &self,
         sql: &str,

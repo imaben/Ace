@@ -100,7 +100,7 @@ fn query_sqlite_foreign_keys(conn: &RuConnection, table: &str) -> AceResult<Vec<
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
+                r.get::<_, Option<String>>(4)?.unwrap_or_default(),
                 r.get::<_, String>(5)?,
                 r.get::<_, String>(6)?,
             ))
@@ -410,6 +410,21 @@ impl Connection for SqliteConnection {
             info: String::new(),
             duration_ms: started.elapsed().as_millis() as u64,
         })
+    }
+
+    async fn execute_bound(&self, sql: &str, values: &[Value]) -> AceResult<u64> {
+        use rusqlite::types::Value as Param;
+        let params = values.iter().map(|v| Ok(match v {
+            Value::Null => Param::Null,
+            Value::String(v) => Param::Text(v.clone()),
+            Value::Bytes(v) => Param::Blob(v.clone()),
+            Value::I64(v) => Param::Integer(*v),
+            Value::F64(v) if v.is_finite() => Param::Real(*v),
+            _ => return Err(AceError::msg("Unsupported SQLite parameter")),
+        })).collect::<AceResult<Vec<_>>>()?;
+        self.conn.lock().map_err(|e| AceError::Connection(e.to_string()))?
+            .execute(sql, rusqlite::params_from_iter(params))
+            .map(|n| n as u64).map_err(|e| AceError::Query(e.to_string()))
     }
 
     async fn stream_query(

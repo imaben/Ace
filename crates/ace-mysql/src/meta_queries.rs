@@ -198,7 +198,7 @@ async fn list_columns(conn: &mut Conn, database: &str, table: &str) -> AceResult
                 nullable: val_str(&v, 3).eq_ignore_ascii_case("YES"),
                 primary_key: val_str(&v, 4).contains("PRI"),
                 auto_increment: val_str(&v, 5).to_lowercase().contains("auto_increment"),
-                default: opt_str(&v, 6),
+                default: v.get(6).filter(|v| !v.is_null()).map(ToString::to_string),
                 extra: opt_str(&v, 5),
                 comment: opt_str(&v, 7),
                 charset: opt_str(&v, 8),
@@ -235,6 +235,7 @@ pub async fn list_indexes(conn: &mut Conn, database: &str, table: &str) -> AceRe
             _ => false,
         };
         let column = val_str(&v, 4);
+        let descending = val_str(&v, 5) == "D";
         let sub_part = opt_u64(&v, 7).map(|n| n as u32);
         let index_type = val_str(&v, 10);
         let comment = opt_str(&v, 12).or_else(|| opt_str(&v, 11));
@@ -242,7 +243,7 @@ pub async fn list_indexes(conn: &mut Conn, database: &str, table: &str) -> AceRe
             existing.columns.push(IndexColumn {
                 name: column,
                 sub_part,
-                descending: false,
+                descending,
             });
         } else {
             map.push(IndexMeta {
@@ -250,7 +251,7 @@ pub async fn list_indexes(conn: &mut Conn, database: &str, table: &str) -> AceRe
                 columns: vec![IndexColumn {
                     name: column,
                     sub_part,
-                    descending: false,
+                    descending,
                 }],
                 unique: is_unique || name == "PRIMARY",
                 primary: name == "PRIMARY",

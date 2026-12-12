@@ -833,6 +833,15 @@ impl AceApp {
                             })),
                     )
                     .child(
+                        Button::new("tbl-sync")
+                            .ghost()
+                            .xsmall()
+                            .label(if current_locale()==Locale::ChineseSimplified {"同步"} else {"Sync"})
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_sync(None, ace_sync::Mode::Structure, false, cx);
+                            })),
+                    )
+                    .child(
                         Button::new("tbl-refresh")
                             .ghost()
                             .xsmall()
@@ -2783,6 +2792,18 @@ fn table_list_context_menu(
             });
         }
     }))
+    .item(xsmall_popup_item(if current_locale()==Locale::ChineseSimplified {"结构同步…"} else {"Sync structure…"})
+        .disabled(!is_table).on_click(act(app.clone(), table.clone(), |this, table, _, cx| {
+            this.open_sync(Some(table), ace_sync::Mode::Structure, false, cx)
+        })))
+    .item(xsmall_popup_item(if current_locale()==Locale::ChineseSimplified {"数据同步…"} else {"Sync data…"})
+        .disabled(!is_table).on_click(act(app.clone(), table.clone(), |this, table, _, cx| {
+            this.open_sync(Some(table), ace_sync::Mode::Insert, false, cx)
+        })))
+    .item(xsmall_popup_item(if current_locale()==Locale::ChineseSimplified {"结构与数据同步…"} else {"Sync structure and data…"})
+        .disabled(!is_table).on_click(act(app.clone(), table.clone(), |this, table, _, cx| {
+            this.open_sync(Some(table), ace_sync::Mode::Structure, true, cx)
+        })))
     .item(xsmall_popup_item(t(Msg::RenameTableEllipsis)).on_click(act(
         app.clone(),
         table.clone(),

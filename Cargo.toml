@@ -7,6 +7,7 @@ members = [
     "crates/ace-postgres",
     "crates/ace-sqlite",
     "crates/ace-sql",
+    "crates/ace-sync",
     "crates/ace-net",
     "crates/ace-io",
     "crates/ace-bundle",
@@ -33,6 +34,7 @@ ace-mysql = { path = "crates/ace-mysql" }
 ace-postgres = { path = "crates/ace-postgres" }
 ace-sqlite = { path = "crates/ace-sqlite" }
 ace-sql = { path = "crates/ace-sql" }
+ace-sync = { path = "crates/ace-sync" }
 ace-net = { path = "crates/ace-net" }
 ace-io = { path = "crates/ace-io" }
 ace-mcp = { path = "crates/ace-mcp" }

@@ -45,6 +45,11 @@ pub trait Connection: Send + Sync {
         cancel: CancelToken,
     ) -> AceResult<QueryResult>;
 
+    /// Execute a parameterized write on the current session. No SQL interpolation.
+    async fn execute_bound(&self, _sql: &str, _values: &[Value]) -> AceResult<u64> {
+        Err(ace_core::AceError::NotSupported("bound writes".into()))
+    }
+
     async fn execute_many(
         &self,
         statements: &[String],

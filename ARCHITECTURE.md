@@ -2,6 +2,7 @@
 
 ```
 ace-app  ->  ace-ui (GPUI desktop app)
+         ->  ace-sync (schema diff, data comparison and execution)
          ->  ace-mcp / ace-bundle / ace-io / ace-store / ace-net
          ->  ace-driver <- ace-mysql | ace-postgres | ace-sqlite
          ->  ace-sql / ace-core
@@ -42,6 +43,13 @@ For PostgreSQL, `list_objects` / `table_meta` take a schema, not a database
 name.
 
 ## Compatibility
+
+The desktop sync dialog reserves two private driver connections. A reviewed
+plan owns the connection pair and the metadata used for comparison. Data
+comparison merges integer-key pages and retains counts, samples and a digest.
+Writes use Connection::execute_bound inside a target transaction per table.
+DDL is applied separately and may commit each statement. The sync UI never
+executes arbitrary edited preview text.
 
 - Favorites JSON (native) + Sequel Ace/Pro plist import (`ace-io`)
 - Session `.ace.json` + `.spf` import

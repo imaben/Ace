@@ -390,6 +390,26 @@ impl Connection for MysqlConnection {
         result
     }
 
+    async fn execute_bound(&self, sql: &str, values: &[ace_core::Value]) -> AceResult<u64> {
+        use ace_core::Value;
+        use mysql_async::Value as Param;
+        let params = values.iter().map(|v| Ok(match v {
+            Value::Null => Param::NULL,
+            Value::String(v) => Param::Bytes(v.as_bytes().to_vec()),
+            Value::Bytes(v) => Param::Bytes(v.clone()),
+            Value::I64(v) => Param::Int(*v),
+            Value::U64(v) => Param::UInt(*v),
+            _ => return Err(AceError::msg("Unsupported MySQL parameter")),
+        })).collect::<AceResult<Vec<_>>>()?;
+        let mut conn = self.take_conn().await?;
+        let result = conn.exec_drop(sql, params).await
+            .map_err(|e| AceError::Query(e.to_string()))
+            .and_then(|_| if conn.get_warnings() == 0 { Ok(conn.affected_rows()) }
+                else { Err(AceError::msg("MySQL reported a conversion warning")) });
+        self.put_conn(conn).await;
+        result
+    }
+
     async fn stream_query(
         &self,
         sql: &str,

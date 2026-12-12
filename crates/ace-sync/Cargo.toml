@@ -1,0 +1,16 @@
+[package]
+name = "ace-sync"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ace-core.workspace = true
+ace-driver.workspace = true
+sha2.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+ace-sqlite.workspace = true
+tokio.workspace = true

@@ -64,6 +64,7 @@ If Ace is useful to you, a ⭐ on GitHub helps other people find it.
 </table>
 
 - **Windows and tabs.** Multiple windows and connection tabs; on Windows, drag to reorder, move between Ace windows, or tear a tab out.
+- **Database sync.** Open two tabs using the same engine and choose **Sync** in the tables sidebar. Review and export additive DDL, insert missing rows or update changed rows by a single integer primary key. Target-only rows are retained.
 - **Import / export.** Import SQL; export query results, the current page, or a selected table (SQL, CSV, JSON, XML, HTML). The CLI also exports DOT, opens a shell, and can start a local MCP server.
 - **Settings and updates.** Theme and language can follow the system. The desktop app can check for updates and verify packages before you confirm install.
 

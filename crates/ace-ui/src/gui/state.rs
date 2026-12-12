@@ -502,6 +502,7 @@ pub struct RowEditorModalState {
 }
 
 pub enum ModalState {
+    Sync(Box<super::sync::SyncState>),
     Confirm {
         title: String,
         message: String,

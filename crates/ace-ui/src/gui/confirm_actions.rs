@@ -273,6 +273,13 @@ impl AceApp {
     }
 
     pub(crate) fn close_modal(&mut self, cx: &mut Context<Self>) {
+        if let Some(ModalState::Sync(state)) = &self.modal {
+            if let Some(token) = &state.running {
+                token.cancel();
+                cx.notify();
+                return;
+            }
+        }
         match self.modal.take() {
             Some(ModalState::ConfirmQueryUpdate {
                 row, col, original, ..
