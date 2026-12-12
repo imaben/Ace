@@ -44,7 +44,7 @@ name.
 
 ## Compatibility
 
-The desktop sync dialog reserves two private driver connections. A reviewed
+The desktop sync workspace tab reserves two private driver connections. A reviewed
 plan owns the connection pair and the metadata used for comparison. Data
 comparison merges integer-key pages and retains counts, samples and a digest.
 Writes use Connection::execute_bound inside a target transaction per table.

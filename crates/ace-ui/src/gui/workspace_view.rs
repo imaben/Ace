@@ -106,6 +106,7 @@ impl AceApp {
                                 let tint = favorite_tint(tab.color_index());
                                 let connected = tab.session.is_some();
 
+                                let is_sync = tab.sync.is_some();
                                 let item = h_flex()
                                     .id(SharedString::from(format!("win-tab-{}", tab.id)))
                                     .occlude()
@@ -151,23 +152,30 @@ impl AceApp {
                                         },
                                     );
 
-                                item.child(match tint {
-                                    Some(c) => div()
-                                        .size(px(7.))
-                                        .rounded(px(4.))
-                                        .bg(c)
-                                        .flex_shrink_0()
-                                        .into_any_element(),
-                                    None => div()
-                                        .size(px(7.))
-                                        .rounded(px(4.))
-                                        .bg(if connected {
-                                            p.success
-                                        } else {
-                                            p.text_disabled
-                                        })
-                                        .flex_shrink_0()
-                                        .into_any_element(),
+                                item.child(if is_sync {
+                                    Icon::new(Lucide::ArrowLeftRight)
+                                        .size(px(11.))
+                                        .text_color(if is_active { p.accent } else { p.text_muted })
+                                        .into_any_element()
+                                } else {
+                                    match tint {
+                                        Some(c) => div()
+                                            .size(px(7.))
+                                            .rounded(px(4.))
+                                            .bg(c)
+                                            .flex_shrink_0()
+                                            .into_any_element(),
+                                        None => div()
+                                            .size(px(7.))
+                                            .rounded(px(4.))
+                                            .bg(if connected {
+                                                p.success
+                                            } else {
+                                                p.text_disabled
+                                            })
+                                            .flex_shrink_0()
+                                            .into_any_element(),
+                                    }
                                 })
                                 .child(
                                     div()
@@ -562,6 +570,22 @@ impl AceApp {
                             })),
                     )
                     .child(
+                        Button::new("tb-sync")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(Lucide::ArrowLeftRight).size(px(13.)))
+                            .tooltip(t(Msg::DatabaseSyncTooltip))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_sync(
+                                    None,
+                                    crate::gui::sync::SyncScope::Structure,
+                                    crate::gui::sync::DataPolicy::InsertOnly,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(
                         Button::new("tb-server-tools")
                             .ghost()
                             .xsmall()
@@ -830,15 +854,6 @@ impl AceApp {
                             .tooltip(t(Msg::PinUnpinSelectedTable))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.toggle_pin_selected_table(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("tbl-sync")
-                            .ghost()
-                            .xsmall()
-                            .label(if current_locale()==Locale::ChineseSimplified {"同步"} else {"Sync"})
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.open_sync(None, ace_sync::Mode::Structure, false, cx);
                             })),
                     )
                     .child(
@@ -1161,25 +1176,33 @@ impl AceApp {
                     Button::new("cnt-stop-query")
                         .ghost()
                         .xsmall()
-                        .icon(Icon::new(Lucide::CircleStop).size(px(12.)).text_color(p.danger))
+                        .icon(
+                            Icon::new(Lucide::CircleStop)
+                                .size(px(12.))
+                                .text_color(p.danger),
+                        )
                         .label(t(Msg::StopQuery))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.cancel_active_work(window, cx);
                         }))
                         .into_any_element()
                 });
-                div().flex_1().min_h_0().w_full().child(loading_pane_with_action(
-                    "content-rows-loading",
-                    content_loading,
-                    loaded == 0,
-                    t(Msg::LoadingRows),
-                    p,
-                    stop,
-                    DataTable::new(&session.content_table)
-                        .stripe(true)
-                        .bordered(false)
-                        .small(),
-                ))
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(loading_pane_with_action(
+                        "content-rows-loading",
+                        content_loading,
+                        loaded == 0,
+                        t(Msg::LoadingRows),
+                        p,
+                        stop,
+                        DataTable::new(&session.content_table)
+                            .stripe(true)
+                            .bordered(false)
+                            .small(),
+                    ))
             })
             // Inline Cell Inspector / Editor bar (appears when a cell is selected — full width!)
             .when_some(selected_cell_info, |el, (label, mode)| {
@@ -2792,18 +2815,6 @@ fn table_list_context_menu(
             });
         }
     }))
-    .item(xsmall_popup_item(if current_locale()==Locale::ChineseSimplified {"结构同步…"} else {"Sync structure…"})
-        .disabled(!is_table).on_click(act(app.clone(), table.clone(), |this, table, _, cx| {
-            this.open_sync(Some(table), ace_sync::Mode::Structure, false, cx)
-        })))
-    .item(xsmall_popup_item(if current_locale()==Locale::ChineseSimplified {"数据同步…"} else {"Sync data…"})
-        .disabled(!is_table).on_click(act(app.clone(), table.clone(), |this, table, _, cx| {
-            this.open_sync(Some(table), ace_sync::Mode::Insert, false, cx)
-        })))
-    .item(xsmall_popup_item(if current_locale()==Locale::ChineseSimplified {"结构与数据同步…"} else {"Sync structure and data…"})
-        .disabled(!is_table).on_click(act(app.clone(), table.clone(), |this, table, _, cx| {
-            this.open_sync(Some(table), ace_sync::Mode::Structure, true, cx)
-        })))
     .item(xsmall_popup_item(t(Msg::RenameTableEllipsis)).on_click(act(
         app.clone(),
         table.clone(),
@@ -2872,6 +2883,41 @@ fn table_list_context_menu(
             menu.item(item(t(Msg::ExportAsSqlDump), ExportFormat::Sql))
                 .item(item(t(Msg::ExportAsCsvFile), ExportFormat::Csv))
                 .item(item(t(Msg::ExportAsXmlFile), ExportFormat::Xml))
+        }
+    })
+    .submenu(t(Msg::SyncTableMenu), window, cx, {
+        let app = app.clone();
+        let table = table.clone();
+        move |menu, _, _| {
+            let item = |label: SharedString, scope: crate::gui::sync::SyncScope| {
+                let app = app.clone();
+                let table = table.clone();
+                xsmall_popup_item(label)
+                    .disabled(!is_table)
+                    .on_click(move |_, window, cx| {
+                        app.update(cx, |this, cx| {
+                            this.open_sync(
+                                Some(table.clone()),
+                                scope,
+                                crate::gui::sync::DataPolicy::InsertOnly,
+                                window,
+                                cx,
+                            );
+                        });
+                    })
+            };
+            menu.item(item(
+                t(Msg::SyncStructureEllipsis),
+                crate::gui::sync::SyncScope::Structure,
+            ))
+            .item(item(
+                t(Msg::SyncDataEllipsis),
+                crate::gui::sync::SyncScope::Data,
+            ))
+            .item(item(
+                t(Msg::SyncStructureAndDataEllipsis),
+                crate::gui::sync::SyncScope::StructureAndData,
+            ))
         }
     })
     .separator()

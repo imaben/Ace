@@ -338,6 +338,9 @@ pub(crate) fn refresh_all_localized_placeholders(
         if let Some(session) = &tab.session {
             refresh_session_placeholders(session, window, cx);
         }
+        if let Some(sync) = &tab.sync {
+            set_input_placeholder(&sync.table_filter, t(Msg::FilterTables), window, cx);
+        }
     }
 }
 
@@ -614,6 +617,7 @@ impl AceApp {
             id: Uuid::new_v4(),
             draft: create_draft(window, cx),
             session: None,
+            sync: None,
         };
 
         let focus_handle = cx.focus_handle();
@@ -682,6 +686,7 @@ impl AceApp {
             id: Uuid::new_v4(),
             draft,
             session: None,
+            sync: None,
         };
         self.tabs.push(tab);
         self.active_tab = self.tabs.len() - 1;
@@ -750,10 +755,13 @@ impl AceApp {
 impl Render for AceApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_app(cx);
+        let is_sync = self.active_tab().sync.is_some();
         let is_connected = self.active_tab().session.is_some();
 
         let tab_bar = self.render_tab_bar(cx);
-        let body: AnyElement = if is_connected {
+        let body: AnyElement = if is_sync {
+            self.render_sync_workspace(window, cx)
+        } else if is_connected {
             self.render_workspace_screen(cx)
         } else {
             v_flex()
@@ -874,10 +882,13 @@ gpui_kit::assets::icon_assets!(
     AceLucideAssets,
     [
         Activity,
+        ArrowLeftRight,
+        ArrowRight,
         ArrowUpRight,
         Binary,
         Bookmark,
         Braces,
+        Check,
         ChevronDown,
         ChevronLeft,
         ChevronRight,
@@ -894,6 +905,7 @@ gpui_kit::assets::icon_assets!(
         Database,
         Download,
         Eye,
+        FileCode,
         Folder,
         FolderOpen,
         FolderPlus,
@@ -927,6 +939,7 @@ gpui_kit::assets::icon_assets!(
         Table2,
         Terminal,
         Trash,
+        TriangleAlert,
         Upload,
         Users,
         X,

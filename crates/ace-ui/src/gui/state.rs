@@ -288,25 +288,30 @@ pub enum QueryDrawerTab {
     Favorites,
 }
 
-/// One window tab — either showing the Connection view or a connected Workspace.
+/// One window tab — showing the Connection view, a connected Workspace, or a Database Sync workspace.
 pub struct WorkspaceTab {
     pub id: Uuid,
     pub draft: ConnectionDraft,
     pub session: Option<WorkspaceSession>,
+    pub sync: Option<Box<super::sync::SyncState>>,
 }
 
 impl WorkspaceTab {
     #[cfg(windows)]
     pub(crate) fn can_move_between_windows(&self) -> bool {
-        !self.draft.connecting
+        self.sync.is_none()
+            && !self.draft.connecting
             && !self.draft.testing
-            && self.session.as_ref().is_none_or(|session| {
-                !session.loading.is_any() && session.query_edit.is_none()
-            })
+            && self
+                .session
+                .as_ref()
+                .is_none_or(|session| !session.loading.is_any() && session.query_edit.is_none())
     }
 
     pub fn title(&self, cx: &App) -> String {
-        if let Some(s) = &self.session {
+        if let Some(sync) = &self.sync {
+            sync.tab_title()
+        } else if let Some(s) = &self.session {
             let name = if s.info.name.trim().is_empty() {
                 s.info.display_host().to_string()
             } else {
@@ -328,7 +333,9 @@ impl WorkspaceTab {
     }
 
     pub fn color_index(&self) -> i32 {
-        if let Some(s) = &self.session {
+        if self.sync.is_some() {
+            -1
+        } else if let Some(s) = &self.session {
             s.info.color_index
         } else {
             self.draft.color_index
@@ -502,7 +509,7 @@ pub struct RowEditorModalState {
 }
 
 pub enum ModalState {
-    Sync(Box<super::sync::SyncState>),
+    ConfirmSyncApply(Box<super::sync::SyncConfirmState>),
     Confirm {
         title: String,
         message: String,
