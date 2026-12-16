@@ -83,3 +83,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The upstream driver explicitly references AWS-LC. See vendor/oracledb/README.md.
+[patch.crates-io]
+oracledb = { path = "vendor/oracledb" }

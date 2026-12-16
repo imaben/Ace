@@ -12,6 +12,7 @@ workspace	ace-io	0.1.0	Apache-2.0	https://github.com/imaben/Ace
 workspace	ace-mcp	0.1.0	Apache-2.0	https://github.com/imaben/Ace
 workspace	ace-mysql	0.1.0	Apache-2.0	https://github.com/imaben/Ace
 workspace	ace-net	0.1.0	Apache-2.0	https://github.com/imaben/Ace
+workspace	ace-oracle	0.1.1	Apache-2.0	https://github.com/imaben/Ace
 workspace	ace-postgres	0.1.0	Apache-2.0	https://github.com/imaben/Ace
 workspace	ace-sql	0.1.0	Apache-2.0	https://github.com/imaben/Ace
 workspace	ace-sqlite	0.1.0	Apache-2.0	https://github.com/imaben/Ace
@@ -71,8 +72,6 @@ dependency	autocfg	1.5.1	Apache-2.0 OR MIT	https://github.com/cuviper/autocfg
 dependency	av-scenechange	0.14.1	MIT	https://github.com/rust-av/av-scenechange
 dependency	av1-grain	0.2.5	BSD-2-Clause	https://github.com/rust-av/av1-grain
 dependency	avif-serialize	0.8.9	BSD-3-Clause	https://github.com/kornelski/avif-serialize
-dependency	aws-lc-rs	1.19.0	ISC AND (Apache-2.0 OR ISC)	https://github.com/aws/aws-lc-rs
-dependency	aws-lc-sys	0.47.0	ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)	https://github.com/aws/aws-lc-rs
 dependency	axum	0.8.9	MIT	https://github.com/tokio-rs/axum
 dependency	axum-core	0.5.6	MIT	https://github.com/tokio-rs/axum
 dependency	backtrace	0.3.77	MIT OR Apache-2.0	https://github.com/rust-lang/backtrace-rs
@@ -119,7 +118,6 @@ dependency	clap	4.6.8	MIT OR Apache-2.0	https://github.com/clap-rs/clap
 dependency	clap_builder	4.6.7	MIT OR Apache-2.0	https://github.com/clap-rs/clap
 dependency	clap_derive	4.6.8	MIT OR Apache-2.0	https://github.com/clap-rs/clap
 dependency	clap_lex	1.1.2	MIT OR Apache-2.0	https://github.com/clap-rs/clap
-dependency	cmake	0.1.58	MIT OR Apache-2.0	https://github.com/rust-lang/cmake-rs
 dependency	cmov	0.5.4	Apache-2.0 OR MIT	https://github.com/RustCrypto/utils
 dependency	cocoa	0.25.0	MIT OR Apache-2.0	https://github.com/servo/core-foundation-rs
 dependency	cocoa-foundation	0.1.2	MIT OR Apache-2.0	https://github.com/servo/core-foundation-rs
@@ -226,7 +224,6 @@ dependency	foreign-types-macros	0.2.4	MIT/Apache-2.0	https://github.com/sfackler
 dependency	foreign-types-shared	0.3.1	MIT/Apache-2.0	https://github.com/sfackler/foreign-types
 dependency	form_urlencoded	1.2.2	MIT OR Apache-2.0	https://github.com/servo/rust-url
 dependency	freetype-sys	0.20.1	MIT	https://github.com/PistonDevelopers/freetype-sys.git
-dependency	fs_extra	1.3.0	MIT	https://github.com/webdesus/fs_extra
 dependency	futf	0.1.5	MIT / Apache-2.0	https://github.com/servo/futf
 dependency	futures	0.3.34	MIT OR Apache-2.0	https://github.com/rust-lang/futures-rs
 dependency	futures-channel	0.3.34	MIT OR Apache-2.0	https://github.com/rust-lang/futures-rs
@@ -474,6 +471,7 @@ dependency	oo7	0.6.0	MIT	https://github.com/linux-credentials/oo7
 dependency	open	5.4.5	MIT	https://github.com/Byron/open-rs
 dependency	openssl-probe	0.2.2	MIT OR Apache-2.0	https://github.com/rustls/openssl-probe
 dependency	option-ext	0.2.0	MPL-2.0	https://github.com/soc/option-ext.git
+dependency	oracledb	26.0.0-beta.6	UPL-1.0 OR Apache-2.0	https://github.com/oracle/rust-oracledb
 dependency	ordered-float	5.5.1	MIT	https://github.com/reem/rust-ordered-float
 dependency	ordered-stream	0.2.0	MIT OR Apache-2.0	https://github.com/danieldg/ordered-stream
 dependency	parking	2.2.1	Apache-2.0 OR MIT	https://github.com/smol-rs/parking
@@ -918,4 +916,4 @@ dependency	zune-jpeg	0.5.15	MIT OR Apache-2.0 OR Zlib	https://github.com/etemesi
 dependency	zvariant	5.15.1	MIT	https://github.com/z-galaxy/zbus/
 dependency	zvariant_derive	5.15.1	MIT	https://github.com/z-galaxy/zbus/
 dependency	zvariant_utils	4.2.0	MIT	https://github.com/z-galaxy/zbus/
-# package_count=914
+# package_count=912
