@@ -12,7 +12,6 @@ use crate::gui::root::{new_input, new_textarea, read_input_val, set_input_val, A
 use crate::gui::runtime::{
     default_export_dir, exec_single_sql, fetch_table_page, run_sql_multi, tokio_rt,
 };
-use ace_driver::query::CancelToken;
 use crate::gui::state::{
     FieldEditorState, GeometryEditFormat, HexEditSubMode, JsonViewMode, LoadingScope, ModalState,
     ObjectAction, PendingQueryDelete, RowDeleteTarget, RowEditorField, RowEditorModalState,
@@ -21,6 +20,7 @@ use crate::gui::state::{
 use crate::i18n::{filter_op_by_label, is_custom_where, t, t_str, tf, Msg};
 use crate::views::MainViewTab;
 use ace_core::Value;
+use ace_driver::query::CancelToken;
 use ace_sql::{
     build_query_result_delete, build_update_row_values, CellWriteValue, FilterNode, FilterOp,
     QueryDeleteRequest, QueryUpdateError,
@@ -182,7 +182,6 @@ impl AceApp {
                     s.sort_desc = false;
                 }
             }
-            s.page_offset = 0;
         }
         self.load_content_page(0, window, cx);
     }
@@ -231,7 +230,7 @@ impl AceApp {
                         Some(raw_val)
                     },
                 );
-                let clause = node.to_where_clause(&|c| dialect.quote_ident(c));
+                let clause = node.to_where_clause_for_dialect(dialect.as_ref());
                 if clause.is_empty() {
                     None
                 } else {
@@ -241,8 +240,11 @@ impl AceApp {
         };
 
         if let Some(s) = self.active_tab_mut().session.as_mut() {
+            if s.where_clause != where_sql {
+                s.clear_content_page(cx);
+            }
             s.where_clause = where_sql;
-            s.page_offset = 0;
+            s.invalidate_row_count();
         }
         self.load_content_page(0, window, cx);
     }
@@ -257,8 +259,11 @@ impl AceApp {
             set_input_val(&inp, "", window, cx);
         }
         if let Some(s) = self.active_tab_mut().session.as_mut() {
+            if s.where_clause.is_some() {
+                s.clear_content_page(cx);
+            }
             s.where_clause = None;
-            s.page_offset = 0;
+            s.invalidate_row_count();
         }
         self.load_content_page(0, window, cx);
     }
@@ -332,7 +337,12 @@ impl AceApp {
         (pks, all)
     }
 
-    pub(crate) fn raw_cell_value(session: &WorkspaceSession, row: usize, col: usize, cx: &App) -> Value {
+    pub(crate) fn raw_cell_value(
+        session: &WorkspaceSession,
+        row: usize,
+        col: usize,
+        cx: &App,
+    ) -> Value {
         if let Some(val) = session
             .content_raw
             .as_ref()
@@ -406,7 +416,10 @@ impl AceApp {
                             .content_columns
                             .iter()
                             .position(|n| n.eq_ignore_ascii_case(&c.name))?;
-                        Some((c.name.clone(), Self::raw_cell_value(session, row_ix, idx, cx)))
+                        Some((
+                            c.name.clone(),
+                            Self::raw_cell_value(session, row_ix, idx, cx),
+                        ))
                     })
                     .collect()
             })
@@ -532,8 +545,8 @@ impl AceApp {
         cx: &mut Context<Self>,
     ) -> FieldEditorState {
         let is_null = value.is_null();
-        let mode = forced_mode
-            .unwrap_or_else(|| detect_field_editor_mode(&value, column_type.as_deref()));
+        let mode =
+            forced_mode.unwrap_or_else(|| detect_field_editor_mode(&value, column_type.as_deref()));
 
         let mut raw_bytes: Vec<u8> = match &value {
             Value::Bytes(b) => b.clone(),
@@ -663,9 +676,8 @@ impl AceApp {
             return;
         };
 
-        let state = self.build_field_editor_state(
-            row, col, col_name, col_type, val, None, None, window, cx,
-        );
+        let state = self
+            .build_field_editor_state(row, col, col_name, col_type, val, None, None, window, cx);
         self.modal = Some(ModalState::FieldEditor(Box::new(state)));
         cx.notify();
     }
@@ -827,11 +839,7 @@ impl AceApp {
         cx.notify();
     }
 
-    pub(crate) fn minify_field_editor_json(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn minify_field_editor_json(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ta = match &self.modal {
             Some(ModalState::FieldEditor(ed)) => ed.textarea.clone(),
             _ => return,
@@ -1084,10 +1092,7 @@ impl AceApp {
                             ed.error = None;
                             ed.notice = Some(tf(
                                 Msg::FileSavedNotice,
-                                &[
-                                    ("size", &format_byte_size(byte_len)),
-                                    ("name", &file_name),
-                                ],
+                                &[("size", &format_byte_size(byte_len)), ("name", &file_name)],
                             ));
                         }
                         Err(e) => {
@@ -1304,9 +1309,7 @@ impl AceApp {
                                             column_type: ed.column_type.clone(),
                                         })
                                     }
-                                    Err(e) => {
-                                        Err(tf(Msg::GeometryInvalidStatus, &[("error", &e)]))
-                                    }
+                                    Err(e) => Err(tf(Msg::GeometryInvalidStatus, &[("error", &e)])),
                                 },
                                 GeometryEditFormat::GeoJson => match geojson_to_geometry(&raw) {
                                     Ok(g) => Ok(CellWriteValue::Geometry {
@@ -1314,9 +1317,7 @@ impl AceApp {
                                         srid: srid_from_input,
                                         column_type: ed.column_type.clone(),
                                     }),
-                                    Err(e) => {
-                                        Err(tf(Msg::GeometryInvalidStatus, &[("error", &e)]))
-                                    }
+                                    Err(e) => Err(tf(Msg::GeometryInvalidStatus, &[("error", &e)])),
                                 },
                             }
                         }
@@ -1345,7 +1346,11 @@ impl AceApp {
         // If opened from RowEditor, apply back to that column and return to RowEditor.
         if let Some(mut parent_row) = editor.return_to_row.take() {
             let col_idx = editor.col;
-            if let Some(field) = parent_row.fields.iter_mut().find(|f| f.col_index == col_idx) {
+            if let Some(field) = parent_row
+                .fields
+                .iter_mut()
+                .find(|f| f.col_index == col_idx)
+            {
                 match &write_val {
                     CellWriteValue::Null => {
                         field.is_null = true;
@@ -1418,22 +1423,14 @@ impl AceApp {
         }
     }
 
-    pub(crate) fn open_edit_row_modal(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn open_edit_row_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((table, row_indexes, page_offset, col_specs)) =
             self.active_tab().session.as_ref().and_then(|s| {
                 if !s.can_perform_on_selected(ObjectAction::EditData) {
                     return None;
                 }
                 let table = s.selected_table.clone()?;
-                let mut rows = s
-                    .content_table
-                    .read(cx)
-                    .delegate()
-                    .selected_row_indexes();
+                let mut rows = s.content_table.read(cx).delegate().selected_row_indexes();
                 if rows.is_empty() {
                     if let Some((r, _)) = s.selected_cell {
                         rows.push(r);
@@ -1463,7 +1460,15 @@ impl AceApp {
                         } else {
                             None
                         };
-                        (col_ix, col_name.clone(), data_type, pk, nullable, auto_inc, raw_val)
+                        (
+                            col_ix,
+                            col_name.clone(),
+                            data_type,
+                            pk,
+                            nullable,
+                            auto_inc,
+                            raw_val,
+                        )
                     })
                     .collect();
                 Some((table, rows, s.page_offset, specs))
@@ -1501,7 +1506,11 @@ impl AceApp {
                     other if !use_rich => other.to_string(),
                     _ => String::new(),
                 };
-                let rich = if use_rich { Some(write_val.clone()) } else { None };
+                let rich = if use_rich {
+                    Some(write_val.clone())
+                } else {
+                    None
+                };
                 (Some(write_val), text, is_null, rich)
             } else {
                 (None, String::new(), false, None)
@@ -1568,10 +1577,7 @@ impl AceApp {
         read_input_val(&field.input, cx) != field.initial_input_text
     }
 
-    pub(crate) fn row_editor_field_write_value(
-        field: &RowEditorField,
-        cx: &App,
-    ) -> CellWriteValue {
+    pub(crate) fn row_editor_field_write_value(field: &RowEditorField, cx: &App) -> CellWriteValue {
         if field.is_null {
             return CellWriteValue::Null;
         }
@@ -1719,14 +1725,8 @@ impl AceApp {
         let mut statements = Vec::with_capacity(row_state.row_indexes.len());
         for &row_ix in &row_state.row_indexes {
             let (pks, all) = Self::row_value_keys(session, row_ix, cx);
-            let sql = build_update_row_values(
-                &dialect,
-                &db,
-                &row_state.table,
-                &assignments,
-                &pks,
-                &all,
-            )?;
+            let sql =
+                build_update_row_values(&dialect, &db, &row_state.table, &assignments, &pks, &all)?;
             statements.push(sql);
         }
         Ok((statements, assignments.len()))
@@ -1845,6 +1845,9 @@ impl AceApp {
         let Some(s) = self.active_tab().session.as_ref() else {
             return;
         };
+        if !s.can_edit_content() {
+            return;
+        }
         if !s.can_perform_on_selected(ObjectAction::EditData) {
             self.set_session_status(t_str(Msg::UnsupportedObjectOperation), cx);
             return;
@@ -1906,6 +1909,9 @@ impl AceApp {
         let Some(s) = self.active_tab().session.as_ref() else {
             return;
         };
+        if !s.supports_gui_mutations() {
+            return;
+        }
         let entries: Vec<(String, String, bool)> = columns
             .into_iter()
             .enumerate()
@@ -1939,6 +1945,9 @@ impl AceApp {
         let Some(s) = self.active_tab().session.as_ref() else {
             return;
         };
+        if !s.can_edit_content() {
+            return;
+        }
         if !s.can_perform_on_selected(ObjectAction::EditData) {
             self.set_session_status(t_str(Msg::UnsupportedObjectOperation), cx);
             return;
@@ -2032,14 +2041,13 @@ impl AceApp {
         let Some(s) = self.active_tab().session.as_ref() else {
             return;
         };
+        if !s.can_edit_content() {
+            return;
+        }
         if s.main_tab != MainViewTab::Content {
             return;
         }
-        let mut rows = s
-            .content_table
-            .read(cx)
-            .delegate()
-            .selected_row_indexes();
+        let mut rows = s.content_table.read(cx).delegate().selected_row_indexes();
         if rows.is_empty() {
             if let Some((row_ix, _)) = s.selected_cell {
                 rows.push(row_ix);
@@ -2141,6 +2149,9 @@ impl AceApp {
         let Some(s) = self.active_tab().session.as_ref() else {
             return;
         };
+        if !s.supports_gui_mutations() {
+            return;
+        }
         let conn = s.conn.clone();
         let offset = s.page_offset;
         let sql_clone = sql;
@@ -2229,4 +2240,57 @@ impl AceApp {
     }
 
     // ─── DDL Actions (DB / Table / Column / Index / FK / Trigger) ──────────
+}
+
+pub(super) fn content_row_range(offset: usize, loaded: usize, total: Option<u64>) -> String {
+    let Some(total) = total else {
+        return if loaded == 0 {
+            t_str(Msg::NoRows).to_string()
+        } else {
+            tf(
+                Msg::RowsRange,
+                &[
+                    ("start", &(offset + 1).to_string()),
+                    ("end", &(offset + loaded).to_string()),
+                ],
+            )
+        };
+    };
+    if loaded == 0 {
+        return tf(Msg::RowsOfTotalZero, &[("total", &total.to_string())]);
+    }
+    tf(
+        Msg::RowsOfTotal,
+        &[
+            ("start", &(offset + 1).to_string()),
+            ("end", &(offset + loaded).to_string()),
+            ("total", &total.to_string()),
+        ],
+    )
+}
+
+pub(super) fn has_next_content_page(
+    offset: usize,
+    loaded: usize,
+    page_size: usize,
+    total: Option<u64>,
+) -> bool {
+    loaded > 0
+        && total.map_or(loaded >= page_size, |total| {
+            ((offset + loaded) as u64) < total
+        })
+}
+
+#[cfg(test)]
+mod content_paging_tests {
+    use super::has_next_content_page;
+
+    #[test]
+    fn a_full_page_can_advance_before_the_total_is_known() {
+        assert!(has_next_content_page(100, 100, 100, None));
+        assert!(!has_next_content_page(100, 50, 100, None));
+        assert!(!has_next_content_page(200, 0, 100, None));
+        assert!(!has_next_content_page(100, 100, 100, Some(200)));
+        assert!(has_next_content_page(100, 100, 100, Some(201)));
+    }
 }

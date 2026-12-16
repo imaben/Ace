@@ -13,6 +13,10 @@ ace-core = { workspace = true }
 ace-driver = { workspace = true }
 async-trait = { workspace = true }
 futures = { workspace = true }
-rusqlite = { workspace = true }
+rusqlite = { workspace = true, features = ["hooks"] }
 tokio = { workspace = true }
 uuid = { workspace = true }
+
+[dev-dependencies]
+chrono = { workspace = true }
+serde_json = { workspace = true }

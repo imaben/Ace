@@ -5,15 +5,15 @@ use crate::gui::root::{new_input, read_input_val, set_input_val, AceApp};
 use crate::gui::runtime::{
     exec_single_sql, query_result_to_cells, resolve_query_result_origin, run_sql_multi, tokio_rt,
 };
-use ace_core::AceError;
-use ace_driver::query::CancelToken;
 use crate::gui::state::{
     LoadingScope, ModalState, NoticeTone, PendingQueryDelete, PendingQueryUpdate, QueryCellEdit,
     QueryResultOrigin, RowDeleteTarget, WorkspaceSession,
 };
 use crate::i18n::{t, t_str, tf, Msg};
 use crate::views::MainViewTab;
+use ace_core::AceError;
 use ace_driver::meta::{ObjectKind, TableMeta};
+use ace_driver::query::{CancelToken, StatementKind};
 use ace_sql::{
     build_query_result_delete, build_query_result_update, value_from_edited_text,
     QueryDeleteRequest, QueryUpdateError, QueryUpdateRequest,
@@ -30,7 +30,6 @@ impl AceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tab_id = self.active_tab().id;
         let Some(s) = self.active_tab().session.as_ref() else {
             return;
         };
@@ -49,10 +48,27 @@ impl AceApp {
             full_sql
         };
 
+        self.run_editor_sql(sql_to_run, false, window, cx);
+    }
+
+    fn run_editor_sql(
+        &mut self,
+        sql_to_run: String,
+        explain: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab_id = self.active_tab().id;
+        let Some(s) = self.active_tab().session.as_ref() else {
+            return;
+        };
+        if s.loading.query() {
+            return;
+        }
         if sql_to_run.trim().is_empty() {
             return;
         }
-        self.execute_query_sql(tab_id, sql_to_run, window, cx);
+        self.execute_query_sql(tab_id, sql_to_run, explain, window, cx);
     }
 
     /// Execute the given SQL in query tab and show its results.
@@ -60,6 +76,7 @@ impl AceApp {
         &mut self,
         tab_id: Uuid,
         sql_to_run: String,
+        explain: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -76,6 +93,7 @@ impl AceApp {
         if let Some(s) = self.active_tab_mut().session.as_mut() {
             s.loading
                 .begin(LoadingScope::Query, t_str(Msg::RunningQuery));
+            s.query_cancel = Some(cancel.clone());
             s.main_tab = MainViewTab::CustomQuery;
             s.query_error = None;
             s.query_message = t_str(Msg::Running).to_string();
@@ -86,7 +104,11 @@ impl AceApp {
         cx.spawn_in(window, async move |this, cx| {
             let res = tokio_rt()
                 .spawn(async move {
-                    let out = run_sql_multi(&conn, &sql_to_run, cancel).await?;
+                    let out = if explain {
+                        crate::gui::runtime::run_explain(&conn, &sql_to_run, cancel).await?
+                    } else {
+                        run_sql_multi(&conn, &sql_to_run, cancel).await?
+                    };
                     let mut non_empty_sets = Vec::new();
                     let mut source_sqls = Vec::new();
                     let mut origins = Vec::new();
@@ -125,6 +147,7 @@ impl AceApp {
 
             this.update_in(cx, |this, window, cx| {
                 if let Some(s) = this.session_by_tab_mut(tab_id) {
+                    s.query_cancel = None;
                     s.loading.end(LoadingScope::Query);
                     s.active_cancel = None;
                     match res {
@@ -220,6 +243,18 @@ impl AceApp {
             .ok();
         })
         .detach();
+    }
+
+    pub(crate) fn cancel_editor_query(&mut self, cx: &mut Context<Self>) {
+        if let Some(token) = self
+            .active_tab()
+            .session
+            .as_ref()
+            .and_then(|session| session.query_cancel.as_ref())
+        {
+            token.cancel();
+            cx.notify();
+        }
     }
 
     pub(crate) fn current_query_source_sql(session: &WorkspaceSession) -> Option<String> {
@@ -369,6 +404,9 @@ impl AceApp {
         let Some(s) = self.active_tab().session.as_ref() else {
             return;
         };
+        if !s.supports_gui_mutations() {
+            return;
+        }
         if let Some(edit) = s.query_edit.as_ref() {
             if edit.row == row && edit.col == col {
                 return;
@@ -702,6 +740,10 @@ impl AceApp {
             self.restore_query_cell(row, col, original, cx);
             return;
         };
+        if !s.supports_gui_mutations() {
+            self.restore_query_cell(row, col, original, cx);
+            return;
+        }
         let result_idx = s.active_result_idx;
         let conn = s.conn.clone();
         let sql_clone = sql.clone();
@@ -843,23 +885,27 @@ impl AceApp {
     /// explained; otherwise the statement at the caret is explained. Other
     /// statements in the editor are not executed.
     pub(crate) fn explain_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tab_id = self.active_tab().id;
-        let Some(s) = self.active_tab().session.as_ref() else {
+        let Some(session) = self.active_tab().session.as_ref() else {
             return;
         };
-        let editor = s.query_editor.read(cx);
-        let full_sql = editor.value().to_string();
-        let selected = editor.selected_text().to_string();
-        let cursor_offset = editor.cursor();
-        let target = if !selected.trim().is_empty() {
-            selected
-        } else {
-            ace_sql::statement_at_cursor(&full_sql, cursor_offset).unwrap_or_else(|| full_sql.clone())
-        };
-        let Some(sql_to_run) = ace_sql::explain_execution_sql(&target) else {
+        if !session.conn.capabilities().explain || session.loading.query() {
             return;
-        };
-        self.execute_query_sql(tab_id, sql_to_run, window, cx);
+        }
+        let editor = session.query_editor.read(cx);
+        let sql = explain_statement(
+            editor.value().as_ref(),
+            &editor.selected_text().to_string(),
+            editor.cursor(),
+        );
+        match sql {
+            Some(sql) => self.run_editor_sql(sql, true, window, cx),
+            None => {
+                if let Some(session) = self.active_tab_mut().session.as_mut() {
+                    session.query_message = t_str(Msg::ExplainSelectStatement).to_owned();
+                    cx.notify();
+                }
+            }
+        }
     }
 
     pub(crate) fn load_sql_into_editor(
@@ -1011,6 +1057,9 @@ impl AceApp {
         let Some(s) = self.active_tab().session.as_ref() else {
             return;
         };
+        if !s.supports_gui_mutations() {
+            return;
+        }
         if s.main_tab != MainViewTab::CustomQuery {
             return;
         }
@@ -1151,10 +1200,8 @@ impl AceApp {
         };
         self.set_session_status(tf(Msg::LoadingStructureForTable, &[("table", &table)]), cx);
         if let Some(s) = self.active_tab_mut().session.as_mut() {
-            s.loading.begin(
-                loading_scope,
-                tf(Msg::LoadingTable, &[("table", &table)]),
-            );
+            s.loading
+                .begin(loading_scope, tf(Msg::LoadingTable, &[("table", &table)]));
         }
         cx.notify();
 
@@ -1211,20 +1258,28 @@ impl AceApp {
             _ => return,
         };
         if target == RowDeleteTarget::Content {
-            let Some(ModalState::ConfirmQueryDelete { sql, row_indexes, .. }) = self.modal.take()
+            let Some(ModalState::ConfirmQueryDelete {
+                sql, row_indexes, ..
+            }) = self.modal.take()
             else {
                 return;
             };
             self.execute_content_row_delete(sql, row_indexes, window, cx);
             return;
         }
-        let Some(ModalState::ConfirmQueryDelete { sql, row_indexes, .. }) = self.modal.take() else {
+        let Some(ModalState::ConfirmQueryDelete {
+            sql, row_indexes, ..
+        }) = self.modal.take()
+        else {
             return;
         };
         let tab_id = self.active_tab().id;
         let Some(s) = self.active_tab().session.as_ref() else {
             return;
         };
+        if !s.supports_gui_mutations() {
+            return;
+        }
         let result_idx = s.active_result_idx;
         let source_sql = Self::current_query_source_sql(s);
         let conn = s.conn.clone();
@@ -1264,8 +1319,7 @@ impl AceApp {
                     s.active_cancel = None;
                     match delete_res {
                         Ok(_) => {
-                            s.status =
-                                tf(Msg::RowsDeleted, &[("count", &row_count.to_string())]);
+                            s.status = tf(Msg::RowsDeleted, &[("count", &row_count.to_string())]);
                             match refresh_res {
                                 Some(Ok(out)) => {
                                     if let Some(first) =
@@ -1357,6 +1411,30 @@ impl AceApp {
     // ─── Export / Import / Server Tools ─────────────────────────────────────
 }
 
+fn explain_statement(source: &str, selected: &str, cursor: usize) -> Option<String> {
+    let sql = if selected.trim().is_empty() {
+        ace_sql::statement_at_cursor(source, cursor)?
+    } else {
+        selected.to_owned()
+    };
+    let statements = ace_sql::split_statements(&sql);
+    let [statement] = statements.as_slice() else {
+        return None;
+    };
+    if statement.sql.contains("/*!") || statement.sql.to_ascii_uppercase().contains("/*M!") {
+        return None;
+    }
+    matches!(
+        statement.kind,
+        StatementKind::Select
+            | StatementKind::Insert
+            | StatementKind::Update
+            | StatementKind::Delete
+            | StatementKind::Replace
+    )
+    .then(|| format!("EXPLAIN {}", statement.sql))
+}
+
 fn resolve_query_schema_for_edit(
     uses_schema_browser: bool,
     query_schema: &str,
@@ -1380,6 +1458,27 @@ fn resolve_query_schema_for_edit(
 
 fn table_meta_matches(meta: &TableMeta, schema: &str, table: &str) -> bool {
     meta.name == table && meta.database == schema
+}
+
+#[cfg(test)]
+mod explain_tests {
+    use super::explain_statement;
+
+    #[test]
+    fn explains_only_the_selected_or_current_statement() {
+        let sql = "SELECT ';'; SELECT 2; DELETE FROM accounts;";
+        assert_eq!(
+            explain_statement(sql, "", 14).as_deref(),
+            Some("EXPLAIN SELECT 2")
+        );
+        assert_eq!(
+            explain_statement(sql, "SELECT ';';", 14).as_deref(),
+            Some("EXPLAIN SELECT ';'")
+        );
+        assert!(explain_statement(sql, sql, 14).is_none());
+        assert!(explain_statement("ANALYZE accounts", "", 0).is_none());
+        assert!(explain_statement("EXPLAIN ANALYZE SELECT 1", "", 0).is_none());
+    }
 }
 
 #[cfg(test)]

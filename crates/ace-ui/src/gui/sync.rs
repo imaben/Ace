@@ -5,14 +5,14 @@ use super::{
     design::CONTROL_SIZE,
     modals::{kv_line, modal_shell},
     root::{create_draft, new_input, new_select, replace_select_items, AceApp},
-    runtime::{default_export_dir, registry, tokio_rt},
+    runtime::{default_export_dir, open_raw_connection, tokio_rt, LoggedConnection},
     state::{ModalState, WorkspaceSession, WorkspaceTab},
     theme::Palette,
 };
 use crate::i18n::{t, t_str, tf, Msg};
 use ace_core::{AceError, AceResult, ConnectionInfo, EngineKind};
 use ace_driver::{CancelToken, ObjectKind};
-use ace_sync::{Endpoint, Mode, Pair, Plan, TablePlan};
+use ace_sync::{Commit, Endpoint, Error as SyncError, Mode, Note, Outcome, Pair, Plan, TablePlan};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -55,25 +55,25 @@ struct Site {
     schema: String,
     short_name: String,
     label: String,
-    tab_conn_id: Option<Uuid>,
 }
 
 impl Site {
-    fn from_session(s: &WorkspaceSession) -> Self {
-        // Reuse the live tunnel address, but never share the editor's transaction.
-        let mut info = s.raw_conn.info().clone();
-        if info.engine != EngineKind::Sqlite && !s.current_db.is_empty() {
-            info.database = Some(s.current_db.clone());
+    fn connection_for_database(mut info: ConnectionInfo, database: &str) -> ConnectionInfo {
+        if !matches!(info.engine, EngineKind::Sqlite | EngineKind::Oracle) && !database.is_empty() {
+            info.database = Some(database.to_owned());
         }
+        info
+    }
+
+    fn from_session(s: &WorkspaceSession) -> Self {
+        let info = Self::connection_for_database(s.info.clone(), &s.current_db);
         let schema = s.object_schema().to_owned();
         let conn_name = if s.info.name.trim().is_empty() {
             s.info.display_host().to_string()
         } else {
             s.info.name.clone()
         };
-        let short_name = if info.engine == EngineKind::Sqlite {
-            conn_name.clone()
-        } else if s.current_db.is_empty() {
+        let short_name = if info.engine == EngineKind::Sqlite || s.current_db.is_empty() {
             conn_name.clone()
         } else if info.engine.is_postgres_family() && !schema.is_empty() && schema != "public" {
             format!("{conn_name} / {}.{}", s.current_db, schema)
@@ -101,13 +101,11 @@ impl Site {
             schema,
             short_name,
             label,
-            tab_conn_id: Some(s.conn.id()),
         }
     }
 
     fn from_same_server_db(s: &WorkspaceSession, db: &str) -> Self {
-        let mut info = s.raw_conn.info().clone();
-        info.database = Some(db.to_string());
+        let info = Self::connection_for_database(s.info.clone(), db);
         let schema = if info.engine.is_postgres_family() {
             if s.current_schema.is_empty() {
                 "public".to_string()
@@ -146,7 +144,34 @@ impl Site {
             schema,
             short_name,
             label,
-            tab_conn_id: None,
+        }
+    }
+
+    fn from_same_db_schema(s: &WorkspaceSession, schema: &str) -> Self {
+        let db = s.current_db.as_str();
+        let info = Self::connection_for_database(s.info.clone(), db);
+        let conn_name = if s.info.name.trim().is_empty() {
+            s.info.display_host().to_string()
+        } else {
+            s.info.name.clone()
+        };
+        let short_name = if !schema.is_empty() && schema != "public" {
+            format!("{conn_name} / {db}.{schema}")
+        } else {
+            format!("{conn_name} / {db}")
+        };
+        let label = format!(
+            "{conn_name} · {}:{} / {db} / {schema}  ({})",
+            s.info.host,
+            s.info.port,
+            t_str(Msg::SyncSameServerTag)
+        );
+        Self {
+            key: format!("sch:{}:{db}:{schema}", s.conn.id()),
+            info,
+            schema: schema.to_string(),
+            short_name,
+            label,
         }
     }
 
@@ -157,9 +182,16 @@ impl Site {
                 return Err(AceError::msg("Select an existing SQLite file"));
             }
         }
+        let (conn, tunnel) = open_raw_connection(&self.info).await?;
+        let conn = std::sync::Arc::new(LoggedConnection::new(
+            conn,
+            super::console::ConsoleLog::new(),
+            self.schema.clone(),
+            tunnel,
+        ));
         Ok(Endpoint {
-            conn: registry().open(&self.info).await?,
-            schema: self.schema,
+            connection: conn,
+            namespace: self.schema,
         })
     }
 }
@@ -180,6 +212,8 @@ fn same_endpoint(a: &Site, b: &Site) -> bool {
             && a.info.port == b.info.port
             && a.info.socket_path == b.info.socket_path
             && a.info.database == b.info.database
+            && a.info.method == b.info.method
+            && a.info.ssh == b.info.ssh
             && a.schema == b.schema
     }
 }
@@ -230,6 +264,8 @@ pub struct SyncState {
 
     scope: SyncScope,
     data_policy: DataPolicy,
+    /// When set, each table is one write transaction and rolls back as a whole on error; otherwise commits per batch.
+    use_transaction: bool,
     tables: Vec<(String, bool)>,
     loading_tables: bool,
     pub(crate) table_filter: Entity<InputState>,
@@ -244,11 +280,28 @@ pub struct SyncState {
     _subscriptions: Vec<Subscription>,
 }
 
+fn is_system_schema(schema: &str) -> bool {
+    let lower = schema.to_ascii_lowercase();
+    matches!(lower.as_str(), "pg_catalog" | "information_schema")
+        || lower.starts_with("pg_toast")
+        || lower.starts_with("pg_temp")
+}
+
+fn close_plan_in_background(plan: Option<Plan>) {
+    if let Some(plan) = plan {
+        let pair = plan.into_pair();
+        tokio_rt().spawn(async move {
+            pair.close().await;
+        });
+    }
+}
+
 impl Drop for SyncState {
     fn drop(&mut self) {
         if let Some(c) = &self.running {
             c.cancel();
         }
+        close_plan_in_background(self.plan.take());
     }
 }
 
@@ -266,7 +319,7 @@ impl SyncState {
     }
 
     fn reset_plan(&mut self) {
-        self.plan = None;
+        close_plan_in_background(self.plan.take());
         self.status.clear();
         self.status_is_error = false;
         self.active_table = None;
@@ -304,6 +357,20 @@ impl AceApp {
             };
             if session.info.engine == EngineKind::Sqlite {
                 continue;
+            }
+            if session.info.engine.is_postgres_family() && !session.current_db.is_empty() {
+                for schema in &session.schemas {
+                    if schema.is_empty() || is_system_schema(schema) {
+                        continue;
+                    }
+                    let candidate = Site::from_same_db_schema(session, schema);
+                    if !sites
+                        .iter()
+                        .any(|existing| same_endpoint(existing, &candidate))
+                    {
+                        sites.push(candidate);
+                    }
+                }
             }
             for db in &session.databases {
                 if db.is_empty() || is_system_database(session.info.engine, db) {
@@ -441,6 +508,7 @@ impl AceApp {
             endpoint_fingerprint: fingerprint,
             scope,
             data_policy,
+            use_transaction: false,
             tables,
             loading_tables: false,
             table_filter,
@@ -498,7 +566,7 @@ impl AceApp {
             })
             .collect();
 
-        let resolved_target = current_target.and_then(|t_site| {
+        let resolved_target = current_target.clone().and_then(|t_site| {
             if t_site.info.engine != resolved_source.info.engine
                 || same_endpoint(&t_site, &resolved_source)
             {
@@ -528,7 +596,13 @@ impl AceApp {
             target_key: resolved_target.as_ref().map(|x| x.key.clone()),
         };
 
-        if next_fp == sync.endpoint_fingerprint {
+        let source_changed = !same_endpoint(&current_source, &resolved_source);
+        let target_changed = match (&current_target, &resolved_target) {
+            (Some(current), Some(resolved)) => !same_endpoint(current, resolved),
+            (None, None) => false,
+            _ => true,
+        };
+        if next_fp == sync.endpoint_fingerprint && !source_changed && !target_changed {
             return;
         }
 
@@ -555,6 +629,9 @@ impl AceApp {
             sync.sources = sources;
             sync.targets = targets;
             sync.endpoint_fingerprint = next_fp;
+            if source_changed || target_changed {
+                sync.reset_plan();
+            }
         }
 
         replace_select_items(
@@ -568,6 +645,9 @@ impl AceApp {
             sel.set_items(SearchableVec::new(target_opts), window, cx);
             sel.set_selected_index(target_ix, window, cx);
         });
+        if source_changed {
+            self.load_tables_for_sync_source(tab_id, resolved_source, None, window, cx);
+        }
     }
 
     fn select_sync_source(
@@ -693,8 +773,8 @@ impl AceApp {
         let expected_key = source.key.clone();
         let task = tokio_rt().spawn(async move {
             let end = source.open().await?;
-            let objects = end.conn.list_objects(&end.schema).await?;
-            let _ = end.conn.close().await;
+            let objects = end.connection.list_objects(&end.namespace).await?;
+            let _ = end.connection.close().await;
             Ok::<_, AceError>(
                 objects
                     .into_iter()
@@ -768,7 +848,7 @@ impl AceApp {
             }
             if t.pending(mode) {
                 table_count += 1;
-                ddl_count += (0..t.ddl.len()).filter(|i| t.selected(*i)).count();
+                ddl_count += t.selected_count();
                 if let Some(c) = &t.counts {
                     insert_rows += c.insert;
                     if mode == Mode::Merge {
@@ -800,6 +880,7 @@ impl AceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.refresh_sync_endpoints_if_needed(tab_id, window, cx);
         let Some(sync) = self.sync_by_tab_mut(tab_id) else {
             return;
         };
@@ -827,7 +908,8 @@ impl AceApp {
             }
             taken
         } else {
-            sync.plan.take()
+            close_plan_in_background(sync.plan.take());
+            None
         };
 
         let mode = if apply {
@@ -839,13 +921,18 @@ impl AceApp {
         };
         let combined = sync.scope == SyncScope::StructureAndData;
         let data_mode = sync.data_policy.to_mode();
+        let commit = if sync.use_transaction {
+            Commit::Table
+        } else {
+            Commit::Batch
+        };
 
         let cancel = CancelToken::new();
         sync.running = Some(cancel.clone());
         sync.running_apply = apply;
         sync.status = t_str(Msg::SyncConnecting).to_string();
         sync.status_is_error = false;
-        let target_tab_conn_id = target.tab_conn_id;
+        let target_for_refresh = target.clone();
         let target_schema = target.schema.clone();
         cx.notify();
 
@@ -857,26 +944,55 @@ impl AceApp {
             let pair = if let Some(plan) = plan {
                 let pair = plan.pair();
                 if apply {
-                    plan.apply(&cancel, report).await?;
+                    if let Err(err) = plan.apply(commit, &cancel, report).await {
+                        pair.close().await;
+                        return Err(err);
+                    }
                 }
                 pair
             } else {
-                Pair::new(source.open().await?, target.open().await?).await?
+                let src = source.open().await?;
+                let dst = match target.open().await {
+                    Ok(dst) => dst,
+                    Err(err) => {
+                        let _ = src.connection.close().await;
+                        return Err(err.into());
+                    }
+                };
+                match Pair::new(src.clone(), dst.clone()).await {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        let _ = tokio::join!(src.connection.close(), dst.connection.close());
+                        return Err(err);
+                    }
+                }
             };
-            let mut next = pair.compare(&names, mode, &cancel, report).await?;
+            let mut next = match pair.compare(&names, mode, &cancel, report).await {
+                Ok(plan) => plan,
+                Err(err) => {
+                    pair.close().await;
+                    return Err(err);
+                }
+            };
             if combined
                 && mode == Mode::Structure
                 && !next.pending()
                 && next.tables().iter().all(|t| t.blocked.is_none())
             {
-                next = pair.compare(&names, data_mode, &cancel, report).await?;
+                next = match pair.compare(&names, data_mode, &cancel, report).await {
+                    Ok(plan) => plan,
+                    Err(err) => {
+                        pair.close().await;
+                        return Err(err);
+                    }
+                };
             }
             let objects = if apply {
                 pair.target_objects().await.ok()
             } else {
                 None
             };
-            Ok::<_, AceError>((next, objects))
+            Ok::<_, SyncError>((next, objects))
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -891,7 +1007,7 @@ impl AceApp {
             }
             let result = task
                 .await
-                .unwrap_or_else(|e| Err(AceError::msg(e.to_string())));
+                .unwrap_or_else(|e| Err(AceError::msg(e.to_string()).into()));
             this.update_in(cx, |app, _, cx| {
                 let Some(sync) = app.sync_by_tab_mut(tab_id) else {
                     return;
@@ -922,29 +1038,40 @@ impl AceApp {
                             }
                         }
                         sync.plan = Some(plan);
-                        if let (Some(objects), Some(conn_id)) = (objects, target_tab_conn_id) {
-                            if let Some(dst) = app
-                                .tabs
-                                .iter_mut()
-                                .filter_map(|t| t.session.as_mut())
-                                .find(|x| x.conn.id() == conn_id)
-                            {
-                                dst.replace_schema_objects(&target_schema, objects.clone());
-                                dst.schema_catalog
-                                    .set_schema_tables(&target_schema, &objects);
+                        if let Some(objects) = objects {
+                            for dst in app.tabs.iter_mut().filter_map(|t| t.session.as_mut()) {
+                                let dst_site = Site::from_session(dst);
+                                let matches_endpoint = same_endpoint(&dst_site, &target_for_refresh)
+                                    || (dst.info.engine.is_postgres_family()
+                                        && dst.info.engine == target_for_refresh.info.engine
+                                        && dst.info.host.eq_ignore_ascii_case(&target_for_refresh.info.host)
+                                        && dst.info.port == target_for_refresh.info.port
+                                        && dst.current_db
+                                            == target_for_refresh
+                                                .info
+                                                .database
+                                                .as_deref()
+                                                .unwrap_or(""));
+                                if matches_endpoint {
+                                    dst.replace_schema_objects(&target_schema, objects.clone());
+                                    dst.schema_catalog
+                                        .set_schema_tables(&target_schema, &objects);
+                                }
                             }
                         }
                     }
                     Err(e) => {
                         sync.status_is_error = true;
-                        sync.status = format!(
-                            "{} · {e}",
-                            if apply {
-                                t_str(Msg::SyncApplyStopped)
-                            } else {
-                                t_str(Msg::SyncCompareStopped)
-                            }
-                        );
+                        let stopped = if apply {
+                            t_str(Msg::SyncApplyStopped)
+                        } else {
+                            t_str(Msg::SyncCompareStopped)
+                        };
+                        sync.status = if e.is_cancelled() {
+                            stopped.to_string()
+                        } else {
+                            format!("{stopped} · {}", sync_error(&e))
+                        };
                     }
                 }
                 cx.notify();
@@ -1489,6 +1616,19 @@ impl AceApp {
                                         }
                                     },
                                 )),
+                        )
+                        .child(
+                            Checkbox::new("sync-use-transaction")
+                                .xsmall()
+                                .label(t(Msg::SyncUseTransaction))
+                                .checked(s.use_transaction)
+                                .disabled(busy)
+                                .on_click(cx.listener(move |app, checked: &bool, _, cx| {
+                                    if let Some(sync) = app.sync_by_tab_mut(tab_id) {
+                                        sync.use_transaction = *checked;
+                                        cx.notify();
+                                    }
+                                })),
                         ),
                 )
             })
@@ -1982,7 +2122,7 @@ impl AceApp {
                 skipped_tables += 1;
             } else if tp.pending(mode) {
                 pending_tables += 1;
-                total_ddl += (0..tp.ddl.len()).filter(|i| tp.selected(*i)).count();
+                total_ddl += tp.selected_count();
                 if let Some(c) = &tp.counts {
                     total_insert += c.insert;
                     if mode == Mode::Merge {
@@ -2089,7 +2229,7 @@ impl AceApp {
             let name = tp.name.clone();
             let click_name = name.clone();
             let detail_text = if let Some(reason) = &tp.blocked {
-                format!("{} · {reason}", t_str(Msg::SyncSkipped))
+                format!("{} · {}", t_str(Msg::SyncSkipped), sync_note(reason))
             } else if let Some(c) = &tp.counts {
                 format!(
                     "{} {}  ·  {} {}  ·  {} {}  ·  {} {}",
@@ -2107,14 +2247,14 @@ impl AceApp {
                     c.equal
                 )
             } else if !tp.ddl.is_empty() {
-                let sel = (0..tp.ddl.len()).filter(|i| tp.selected(*i)).count();
+                let sel = tp.selected_count();
                 format!(
                     "{} ({sel}/{})",
                     t_str(Msg::SyncDdlSectionTitle),
                     tp.ddl.len()
                 )
             } else if !tp.notes.is_empty() {
-                tp.notes[0].clone()
+                sync_note(&tp.notes[0])
             } else {
                 t_str(Msg::SyncNoDifferences).to_string()
             };
@@ -2208,7 +2348,7 @@ impl AceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let busy = s.running.is_some();
-        let has_selected_ddl = (0..tp.ddl.len()).any(|i| tp.selected(i));
+        let has_selected_ddl = tp.selected_count() > 0;
         let copy_table_name = tp.name.clone();
 
         let mut content = v_flex().w_full().p(px(20.)).gap(px(16.));
@@ -2285,7 +2425,7 @@ impl AceApp {
                                     .text_color(p.danger)
                                     .child(t(Msg::SyncSkipped)),
                             )
-                            .child(div().text_xs().text_color(p.text).child(reason.clone())),
+                            .child(div().text_xs().text_color(p.text).child(sync_note(reason))),
                     ),
             );
         }
@@ -2510,7 +2650,7 @@ impl AceApp {
                         div()
                             .text_xs()
                             .text_color(p.text_secondary)
-                            .child(format!("• {note}"))
+                            .child(format!("• {}", sync_note(note)))
                     })),
             );
         }
@@ -2563,7 +2703,7 @@ impl AceApp {
             .as_ref()
             .map(|plan| plan.tables().iter().filter(|t| t.pending(mode)).count())
             .unwrap_or(0);
-        let can_export = s.plan.as_ref().is_some_and(|plan| !plan.sql().is_empty());
+        let can_export = s.plan.as_ref().is_some_and(Plan::has_sql);
         let can_apply = s.plan.as_ref().is_some_and(Plan::pending);
 
         let safety_hint = if mode == Mode::Structure {
@@ -2755,7 +2895,7 @@ fn table_status_badge(tp: &TablePlan, mode: Mode, p: Palette) -> AnyElement {
             .text_color(p.success)
             .into_any_element();
     }
-    let selected_ddl = (0..tp.ddl.len()).filter(|i| tp.selected(*i)).count();
+    let selected_ddl = tp.selected_count();
     if selected_ddl > 0 {
         return div()
             .px(px(6.))
@@ -2782,4 +2922,132 @@ fn table_status_badge(tp: &TablePlan, mode: Mode, p: Palette) -> AnyElement {
         .size(px(12.))
         .text_color(p.success)
         .into_any_element()
+}
+
+fn sync_note(note: &Note) -> String {
+    let message = match note {
+        Note::ColumnMissing(column) => {
+            return tf(Msg::SyncNoteColumnMissing, &[("column", column)])
+        }
+        Note::ColumnDefinition(column) => {
+            return tf(Msg::SyncNoteColumnDefinition, &[("column", column)])
+        }
+        Note::ColumnType { column, definition } => {
+            return tf(
+                Msg::SyncNoteColumnType,
+                &[("column", column), ("definition", definition)],
+            )
+        }
+        Note::ColumnValue(column) => return tf(Msg::SyncNoteColumnValue, &[("column", column)]),
+        Note::TargetTableChanged(table) => {
+            return tf(Msg::SyncNoteTargetTableChanged, &[("table", table)])
+        }
+        Note::SelectRequiredChanges(object) => {
+            return tf(Msg::SyncNoteSelectRequired, &[("object", object)])
+        }
+        Note::Other(text) => return text.clone(),
+        Note::TableMissing => Msg::SyncNoteTableMissing,
+        Note::InnoDbRequired => Msg::SyncNoteInnoDb,
+        Note::SqliteOnConflict => Msg::SyncNoteSqliteOnConflict,
+        Note::ColumnsDiffer => Msg::SyncNoteColumnsDiffer,
+        Note::OracleColumnOptions => Msg::SyncNoteOracleColumnOptions,
+        Note::NoUniqueKey => Msg::SyncNoteUniqueKey,
+        Note::MysqlCharacterKeys => Msg::SyncNoteMySqlCharacterKeys,
+        Note::OracleCharacterKeys => Msg::SyncNoteOracleCharacterKeys,
+        Note::OracleCollation => Msg::SyncNoteOracleCollation,
+        Note::PostgresCollation => Msg::SyncNotePostgresCollation,
+        Note::KeyMissingRows => Msg::SyncNoteKeyMissingRows,
+        Note::KeyOrder => Msg::SyncNoteKeyOrder,
+        Note::KeyNull => Msg::SyncNoteKeyNull,
+        Note::KeyValue => Msg::SyncNoteKeyValue,
+        Note::CircularForeignKeys => Msg::SyncNoteCircularForeignKeys,
+        Note::InsertTrigger => Msg::SyncNoteInsertTrigger,
+        Note::UpdateTrigger => Msg::SyncNoteUpdateTrigger,
+        Note::IdentityInsert => Msg::SyncNoteIdentityInsert,
+        Note::IdentityUpdate => Msg::SyncNoteIdentityUpdate,
+        Note::NoWritableColumns => Msg::SyncNoteNoWritableColumns,
+        Note::CascadingUpdate => Msg::SyncNoteCascadingUpdate,
+        Note::GeneratedOnly => Msg::SyncNoteGeneratedOnly,
+        Note::BaseTable => Msg::SyncNoteBaseTable,
+        Note::TableFeatures => Msg::SyncNoteTableFeatures,
+        Note::TableOrQuoting => Msg::SyncNoteTableOrQuoting,
+        Note::TableOptions => Msg::SyncNoteTableOptions,
+        Note::SourceDefinition => Msg::SyncNoteSourceDefinition,
+        Note::SourceIndex => Msg::SyncNoteSourceIndex,
+        Note::TableDefaults => Msg::SyncNoteTableDefaults,
+        Note::IncompleteColumn => Msg::SyncNoteIncompleteColumn,
+        Note::ColumnChange => Msg::SyncNoteColumnChange,
+        Note::SqliteNotNullColumn => Msg::SyncNoteSqliteNotNullColumn,
+        Note::SpecialColumn => Msg::SyncNoteSpecialColumn,
+        Note::IndexDefinition => Msg::SyncNoteIndexDefinition,
+        Note::SqliteConstraints => Msg::SyncNoteSqliteConstraints,
+        Note::ForeignKey => Msg::SyncNoteForeignKey,
+        Note::TargetForeignKey => Msg::SyncNoteTargetForeignKey,
+        Note::SameEngineRequired => Msg::SyncNoteSameEngine,
+        Note::SameEndpoint => Msg::SyncNoteSameEndpoint,
+        Note::TargetChanged => Msg::SyncNoteTargetChanged,
+        Note::TargetSqlModeChanged => Msg::SyncNoteTargetSqlModeChanged,
+        Note::TableJustChanged => Msg::SyncNoteTableJustChanged,
+    };
+    t_str(message).to_string()
+}
+
+fn sync_error(error: &SyncError) -> String {
+    let failure = match error {
+        SyncError::Note(note) => return sync_note(note),
+        SyncError::Database(AceError::Cancelled) => return t_str(Msg::SyncCancelled).to_string(),
+        SyncError::Database(error) => return error.to_string(),
+        SyncError::Apply(failure) => failure,
+    };
+    let outcome = match &failure.outcome {
+        Outcome::Stopped => None,
+        Outcome::RolledBack(Commit::Batch) => {
+            Some(t_str(Msg::SyncOutcomeBatchRolledBack).to_string())
+        }
+        Outcome::RolledBack(Commit::Table) => {
+            Some(t_str(Msg::SyncOutcomeTableRolledBack).to_string())
+        }
+        Outcome::NotApplied(Commit::Batch) => {
+            Some(t_str(Msg::SyncOutcomeBatchNotApplied).to_string())
+        }
+        Outcome::NotApplied(Commit::Table) => {
+            Some(t_str(Msg::SyncOutcomeTableNotApplied).to_string())
+        }
+        Outcome::Unknown => Some(t_str(Msg::SyncOutcomeUnknown).to_string()),
+        Outcome::RollbackFailed(error) => Some(tf(
+            Msg::SyncOutcomeRollbackFailed,
+            &[("error", &error.to_string())],
+        )),
+    };
+    let outcome = match (&failure.key, outcome) {
+        (Some(key), Some(outcome)) => format!(" ({key}; {outcome})"),
+        (None, Some(outcome)) => format!(" ({outcome})"),
+        _ => String::new(),
+    };
+    tf(
+        Msg::SyncApplyFailure,
+        &[
+            ("applied", &failure.applied.to_string()),
+            ("outcome", &outcome),
+            ("table", &failure.table),
+            ("cause", &sync_error(&failure.cause)),
+        ],
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Site;
+    use ace_core::{ConnectionInfo, EngineKind};
+
+    #[test]
+    fn retargeting_sync_schema_keeps_oracle_service() {
+        let info = ConnectionInfo {
+            engine: EngineKind::Oracle,
+            database: Some("FREEPDB1".into()),
+            ..ConnectionInfo::default()
+        };
+        let connection = Site::connection_for_database(info, "REPORTING");
+        assert_eq!(connection.database.as_deref(), Some("FREEPDB1"));
+    }
 }
