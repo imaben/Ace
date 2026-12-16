@@ -132,7 +132,7 @@ impl AceApp {
                                             let source = cx.entity().downgrade();
                                             let drag_title = SharedString::from(title.clone());
                                             el.on_drag(tab.id, move |id, _, window, cx| {
-                                                super::window_tab_drag::start_drag(
+                                                crate::gui::window_tab_drag::start_drag(
                                                     *id,
                                                     drag_title.clone(),
                                                     source.clone(),

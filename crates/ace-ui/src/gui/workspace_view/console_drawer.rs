@@ -3,8 +3,6 @@
 use crate::gui::root::AceApp;
 use crate::gui::state::WorkspaceSession;
 use crate::gui::theme::Palette;
-#[cfg(windows)]
-use crate::gui::window_tab_drag::{hovered_placement, TabPlacement};
 use crate::i18n::{t, tf, Msg};
 use crate::views::MainViewTab;
 use gpui_kit::assets::IconName as Lucide;

@@ -5,8 +5,6 @@ use crate::gui::loading::loading_pane;
 use crate::gui::root::AceApp;
 use crate::gui::state::{object_allows, ObjectAction, WorkspaceSession};
 use crate::gui::theme::Palette;
-#[cfg(windows)]
-use crate::gui::window_tab_drag::{hovered_placement, TabPlacement};
 use crate::i18n::{t, t_str, tf, Msg};
 use ace_core::EngineKind;
 use ace_driver::meta::ObjectKind;

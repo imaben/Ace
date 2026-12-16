@@ -3,8 +3,6 @@
 use crate::gui::design::CONTROL_SIZE;
 use crate::gui::root::AceApp;
 use crate::gui::theme::Palette;
-#[cfg(windows)]
-use crate::gui::window_tab_drag::{hovered_placement, TabPlacement};
 use crate::views::MainViewTab;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::menu::PopupMenuItem;

@@ -7,8 +7,6 @@ use crate::gui::loading::{
 use crate::gui::root::AceApp;
 use crate::gui::state::{ObjectAction, WorkspaceSession};
 use crate::gui::theme::Palette;
-#[cfg(windows)]
-use crate::gui::window_tab_drag::{hovered_placement, TabPlacement};
 use crate::i18n::{t, t_str, Msg};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

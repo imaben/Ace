@@ -3,8 +3,6 @@
 use crate::gui::root::AceApp;
 use crate::gui::state::WorkspaceSession;
 use crate::gui::theme::{favorite_tint, Palette};
-#[cfg(windows)]
-use crate::gui::window_tab_drag::{hovered_placement, TabPlacement};
 use crate::views::MainViewTab;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::v_flex;

@@ -15,12 +15,14 @@ use crate::gui::state::{
     WorkspaceSession,
 };
 use crate::gui::window_tabs::DuplicateTabSnapshot;
-use crate::i18n::{t_str, tf, Msg};
+use crate::i18n::{filter_ops_localized, t, t_str, tf, Msg};
 use crate::views::MainViewTab;
 use ace_core::{
     validate_connection, ConnectionInfo, ConnectionMethod, EngineKind, SshOptions,
     SslOptions, TimeZoneMode, VaultOptions,
 };
+use gpui_kit::component::select::{SearchableVec, SelectState};
+use gpui_kit::component::IndexPath;
 use gpui_kit::*;
 use uuid::Uuid;
 
