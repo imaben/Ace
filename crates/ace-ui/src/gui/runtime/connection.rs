@@ -512,11 +512,6 @@ pub async fn connect_session(
     })
 }
 
-/// Silently fetch all `(table -> columns)` for autocomplete without cluttering the SQL Console.
-///
-/// `namespace` is the object schema: a MySQL database, a PostgreSQL schema, or
-/// SQLite `main`.
-
 pub async fn test_connection(info: &ConnectionInfo) -> AceResult<String> {
     let (conn, tunnel) = open_raw_connection(info).await?;
     let ping_res = conn.ping().await;

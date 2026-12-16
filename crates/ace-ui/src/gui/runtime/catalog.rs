@@ -26,6 +26,10 @@ pub async fn load_ddl_catalog(conn: &Arc<dyn Connection>, engine: EngineKind) ->
 }
 
 
+/// Silently fetch all `(table -> columns)` for autocomplete without cluttering the SQL Console.
+///
+/// `namespace` is the object schema: a MySQL database, a PostgreSQL schema, or
+/// SQLite `main`.
 pub async fn fetch_database_columns(
     raw_conn: &Arc<dyn Connection>,
     engine: EngineKind,
