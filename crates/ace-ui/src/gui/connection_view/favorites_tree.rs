@@ -4,10 +4,7 @@ use crate::gui::design::CONTROL_SIZE;
 use crate::gui::root::AceApp;
 use crate::gui::theme::{favorite_tint, Palette};
 use crate::i18n::{t, t_str, Msg};
-use ace_core::{
-    ConnectionInfo, EngineKind,
-    FavoriteNode,
-};
+use ace_core::{ConnectionInfo, EngineKind, FavoriteNode};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
@@ -16,98 +13,95 @@ use gpui_kit::component::{h_flex, v_flex, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::{
+    favorite_drag::{DragConnection, DragGroup, DragLabel},
+    favorite_menu,
+};
+use crate::gui::favorites::{NameAction, Switch};
+use gpui_kit::component::{
+    menu::{ContextMenuExt, DropdownMenu},
+    Disableable as _,
+};
+use uuid::Uuid;
+
 impl AceApp {
-    pub(crate) fn render_favorites_sidebar(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let draft = &self.active_tab().draft;
-        let search = draft.inputs.favorites_search.read(cx).value().to_string();
-        let search_trimmed = search.trim();
-        let selected_fav = draft.selected_favorite;
-        let selected_group = draft.selected_group;
-
-        let mut list_items: Vec<AnyElement> = Vec::new();
-
-        // Quick Connect row
-        let qc_selected = selected_fav.is_none() && selected_group.is_none();
-        list_items.push(
-            h_flex()
-                .id("fav-quick-connect")
-                .h(px(28.))
-                .w_full()
-                .px(px(10.))
-                .gap(px(8.))
-                .items_center()
-                .rounded(px(5.))
-                .cursor_pointer()
-                .when(qc_selected, |el| el.bg(p.selected_bg))
-                .when(!qc_selected, |el| el.hover(|h| h.bg(p.hover_bg)))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.quick_connect_blank(window, cx);
-                }))
-                .child(
-                    Icon::new(Lucide::Zap)
-                        .size(px(13.))
-                        .text_color(if qc_selected { p.accent } else { p.text_muted }),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.text)
-                        .child(t(Msg::QuickConnect)),
-                )
-                .into_any_element(),
-        );
-
-        // Separator hairline
-        list_items.push(
-            div()
-                .w_full()
-                .h(px(1.))
-                .my(px(4.))
-                .bg(p.hairline)
-                .into_any_element(),
-        );
-
-        if search_trimmed.is_empty() {
-            // Hierarchical tree with collapsible groups
-            for node in &self.favorites.roots {
-                self.push_favorite_node(
-                    node,
-                    0,
-                    selected_fav,
-                    selected_group,
-                    p,
-                    cx,
-                    &mut list_items,
-                );
+    pub(crate) fn render_favorites_sidebar(
+        &self,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let d = &self.active_tab().draft;
+        let query = d
+            .inputs
+            .favorites_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        let selected = d.sidebar_group.or(d.selected_favorite);
+        let quick = selected.is_none() && !d.new_connection;
+        let app = cx.entity();
+        let more = app.clone();
+        let mut rows = Vec::new();
+        let total: usize = self
+            .favorites
+            .roots
+            .iter()
+            .map(FavoriteNode::connection_count)
+            .sum();
+        let roots = &self.favorites.roots;
+        if query.is_empty() {
+            for n in roots {
+                if matches!(n, FavoriteNode::Group { .. }) {
+                    self.favorite_branch(n, 0, p, cx, &mut rows)
+                }
+            }
+            let count = roots
+                .iter()
+                .filter(|n| matches!(n, FavoriteNode::Connection { .. }))
+                .count();
+            rows.push(self.folder_row(
+                None,
+                t_str(Msg::Ungrouped),
+                count,
+                !self.ungrouped_closed,
+                0,
+                p,
+                cx,
+            ));
+            if !self.ungrouped_closed {
+                for n in roots {
+                    if matches!(n, FavoriteNode::Connection { .. }) {
+                        self.favorite_branch(n, 1, p, cx, &mut rows)
+                    }
+                }
             }
         } else {
-            // Filtered flat search results
-            let matches = self.favorites.search(search_trimmed);
-            if matches.is_empty() {
-                list_items.push(
+            for (info, path) in self
+                .favorites
+                .search_with_paths(&query, t_str(Msg::Ungrouped))
+            {
+                rows.push(self.connection_row(info, 0, Some(&path), p, cx));
+            }
+            if rows.is_empty() {
+                rows.push(
                     div()
                         .px(px(10.))
-                        .py(px(12.))
+                        .py(px(10.))
                         .text_xs()
                         .text_color(p.text_muted)
                         .child(t(Msg::NoMatchingFavorites))
                         .into_any_element(),
                 );
-            } else {
-                for fav in matches {
-                    list_items.push(self.render_favorite_leaf(fav, 0, selected_fav, p, cx));
-                }
             }
         }
-
+        let busy = d.connecting || d.testing;
         v_flex()
             .size_full()
             .bg(p.sidebar_bg)
-            // Search header
             .child(
                 div().px(px(10.)).pt(px(10.)).pb(px(8.)).child(
-                    Input::new(&draft.inputs.favorites_search)
+                    Input::new(&d.inputs.favorites_search)
                         .with_size(CONTROL_SIZE)
                         .cleanable(true)
                         .prefix(
@@ -117,9 +111,55 @@ impl AceApp {
                         ),
                 ),
             )
-            // Scrollable favorites list
             .child(
-                div()
+                h_flex()
+                    .id("fav-quick-connect")
+                    .mx(px(6.))
+                    .px(px(10.))
+                    .h(px(29.))
+                    .gap(px(8.))
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .when(quick, |el| el.bg(p.selected_bg))
+                    .when(!quick, |el| el.hover(|h| h.bg(p.hover_bg)))
+                    .on_click(cx.listener(|a, _, w, cx| a.navigate_saved(Switch::Quick, w, cx)))
+                    .child(Icon::new(Lucide::Zap).size(px(13.)).text_color(p.accent))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text)
+                            .child(t(Msg::QuickConnect)),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .h(px(32.))
+                    .mt(px(5.))
+                    .border_t_1()
+                    .border_color(p.hairline)
+                    .px(px(13.))
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.text_muted)
+                    .child(t(Msg::SavedConnections))
+                    .child(div().flex_1())
+                    .child(total.to_string()),
+            )
+            .when(self.favorites_error, |el| {
+                el.child(
+                    div()
+                        .px(px(10.))
+                        .text_xs()
+                        .text_color(p.danger)
+                        .child(t(Msg::FavReadError)),
+                )
+            })
+            .child(
+                v_flex()
+                    .id("saved-connection-list")
+                    .track_focus(&self.favorites_focus)
+                    .key_context("FavoriteList")
+                    .on_key_down(cx.listener(Self::saved_key))
                     .flex_1()
                     .min_h_0()
                     .w_full()
@@ -127,16 +167,24 @@ impl AceApp {
                     .child(
                         v_flex()
                             .w_full()
+                            .flex_shrink_0()
                             .px(px(6.))
                             .pb(px(8.))
                             .gap(px(2.))
-                            .children(list_items),
+                            .children(rows),
+                    )
+                    .child(
+                        div()
+                            .id("fav-background")
+                            .w_full()
+                            .min_h(px(35.))
+                            .flex_1()
+                            .context_menu(move |m, _, _| favorite_menu::general(m, &app)),
                     ),
             )
-            // Minimalist Sequel Ace bottom footer bar
             .child(
                 h_flex()
-                    .h(px(30.))
+                    .h(px(32.))
                     .w_full()
                     .px(px(6.))
                     .gap(px(2.))
@@ -148,172 +196,258 @@ impl AceApp {
                         Button::new("fav-add")
                             .ghost()
                             .xsmall()
+                            .disabled(busy)
                             .icon(Icon::new(Lucide::Plus).size(px(13.)))
-                            .tooltip(t(Msg::SaveCurrentConnectionToFavorites))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.save_current_favorite(cx);
+                            .tooltip(t(Msg::NewConnection))
+                            .on_click(cx.listener(|a, _, w, cx| {
+                                let d = &a.active_tab().draft;
+                                a.navigate_saved(
+                                    Switch::New(d.sidebar_group.or(d.selected_group)),
+                                    w,
+                                    cx,
+                                )
                             })),
                     )
                     .child(
                         Button::new("fav-add-group")
                             .ghost()
                             .xsmall()
+                            .disabled(self.favorites_error)
                             .icon(Icon::new(Lucide::FolderPlus).size(px(13.)))
                             .tooltip(t(Msg::AddFavoritesGroup))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_new_group_modal(window, cx);
+                            .on_click(cx.listener(|a, _, w, cx| {
+                                a.name_dialog(NameAction::Group(None, false), w, cx)
                             })),
                     )
                     .child(
                         Button::new("fav-dup")
                             .ghost()
                             .xsmall()
+                            .disabled(
+                                d.selected_favorite.is_none() || d.sidebar_group.is_some() || busy,
+                            )
                             .icon(Icon::new(Lucide::Copy).size(px(12.)))
                             .tooltip(t(Msg::DuplicateSelectedFavorite))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.duplicate_selected_favorite(window, cx);
+                            .on_click(cx.listener(|a, _, w, cx| {
+                                if let Some(id) = a.active_tab().draft.selected_favorite {
+                                    a.navigate_saved(Switch::Duplicate(id), w, cx)
+                                }
                             })),
                     )
                     .child(
                         Button::new("fav-del")
                             .ghost()
                             .xsmall()
+                            .disabled(selected.is_none() || busy)
                             .icon(Icon::new(Lucide::Minus).size(px(13.)))
                             .tooltip(t(Msg::RemoveSelectedFavoriteOrGroup))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.request_delete_selected_favorite(cx);
+                            .on_click(cx.listener(move |a, _, _, cx| {
+                                if let Some(id) = selected {
+                                    a.request_remove_saved(id, cx)
+                                }
                             })),
                     )
                     .child(div().flex_1())
                     .child(
-                        Button::new("fav-plist")
+                        Button::new("fav-more")
                             .ghost()
                             .xsmall()
-                            .icon(Icon::new(Lucide::Download).size(px(12.)))
-                            .tooltip(t(Msg::ImportExportSequelAceFavorites))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_favorites_plist_modal(window, cx);
-                            })),
-                    )
+                            .icon(Icon::new(Lucide::EllipsisVertical).size(px(13.)))
+                            .tooltip(t(Msg::FavMore))
+                            .dropdown_menu_with_anchor(Anchor::TopRight, move |m, _, _| {
+                                favorite_menu::general(m, &more)
+                            }),
+                    ),
             )
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn push_favorite_node(
+    fn favorite_branch(
         &self,
         node: &FavoriteNode,
         depth: usize,
-        selected_fav: Option<uuid::Uuid>,
-        selected_group: Option<uuid::Uuid>,
         p: Palette,
         cx: &mut Context<Self>,
         out: &mut Vec<AnyElement>,
     ) {
         match node {
+            FavoriteNode::Connection { info } => {
+                out.push(self.connection_row(info, depth, None, p, cx))
+            }
             FavoriteNode::Group {
                 id,
                 name,
-                children,
                 expanded,
+                children,
             } => {
-                let group_id = *id;
-                let is_expanded = *expanded;
-                let is_selected = selected_group == Some(group_id);
-                let indent = px((depth as f32) * 14.0 + 6.0);
-
-                out.push(
-                    h_flex()
-                        .id(SharedString::from(format!("fav-grp-{group_id}")))
-                        .h(px(26.))
-                        .w_full()
-                        .pl(indent)
-                        .pr(px(8.))
-                        .gap(px(5.))
-                        .items_center()
-                        .rounded(px(5.))
-                        .cursor_pointer()
-                        .when(is_selected, |el| el.bg(p.selected_bg))
-                        .when(!is_selected, |el| el.hover(|h| h.bg(p.hover_bg)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.toggle_favorite_group(group_id, cx);
-                        }))
-                        .child(
-                            Icon::new(if is_expanded {
-                                Lucide::ChevronDown
-                            } else {
-                                Lucide::ChevronRight
-                            })
-                            .size(px(12.))
-                            .text_color(p.text_muted),
-                        )
-                        .child(
-                            Icon::new(if is_expanded {
-                                Lucide::FolderOpen
-                            } else {
-                                Lucide::Folder
-                            })
-                            .size(px(13.))
-                            .text_color(p.text_muted),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.text_secondary)
-                                .child(name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(p.text_disabled)
-                                .child(format!("{}", children.len())),
-                        )
-                        .into_any_element(),
-                );
-
-                if is_expanded {
+                out.push(self.folder_row(
+                    Some(*id),
+                    name,
+                    node.connection_count(),
+                    *expanded,
+                    depth,
+                    p,
+                    cx,
+                ));
+                if *expanded {
                     for child in children {
-                        self.push_favorite_node(
-                            child,
-                            depth + 1,
-                            selected_fav,
-                            selected_group,
-                            p,
-                            cx,
-                            out,
-                        );
+                        self.favorite_branch(child, depth + 1, p, cx, out)
                     }
                 }
-            }
-            FavoriteNode::Connection { info } => {
-                out.push(self.render_favorite_leaf(info, depth, selected_fav, p, cx));
             }
         }
     }
 
-    pub(crate) fn render_favorite_leaf(
+    #[allow(clippy::too_many_arguments)]
+    fn folder_row(
         &self,
-        info: &ConnectionInfo,
+        id: Option<Uuid>,
+        name: &str,
+        count: usize,
+        expanded: bool,
         depth: usize,
-        selected_fav: Option<uuid::Uuid>,
         p: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let info_clone = info.clone();
-        let selected = selected_fav == Some(info.id);
+        let app = cx.entity();
+        let title = name.to_owned();
+        let selected = id.is_some() && self.active_tab().draft.sidebar_group == id;
+        h_flex()
+            .id(SharedString::from(format!("fav-group-{id:?}")))
+            .h(px(27.))
+            .w_full()
+            .pl(px(5. + depth as f32 * 13.))
+            .pr(px(8.))
+            .gap(px(4.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .when(selected, |e| e.bg(p.selected_bg))
+            .when(!selected, |e| e.hover(|s| s.bg(p.hover_bg)))
+            .when_some(id, |e, gid| {
+                e.on_drag(DragGroup(gid), move |_, _, _, cx| {
+                    cx.new(|_| DragLabel(title.clone()))
+                })
+                .drag_over::<DragGroup>(move |s, _, _, _| s.bg(p.selected_bg))
+                .on_drop(
+                    cx.listener(move |a, src: &DragGroup, _, cx| a.drop_on_sibling(src.0, gid, cx)),
+                )
+            })
+            .drag_over::<DragConnection>(move |s, _, _, _| {
+                s.bg(p.selected_bg).border_1().border_color(p.accent)
+            })
+            .when(!expanded, |el| {
+                el.on_drag_move(
+                    cx.listener(move |a, ev: &DragMoveEvent<DragConnection>, _, cx| {
+                        if ev.bounds.contains(&ev.event.position) {
+                            if let Some(gid) = id {
+                                if matches!(
+                                    a.favorites.node(gid),
+                                    Some(FavoriteNode::Group {
+                                        expanded: false,
+                                        ..
+                                    })
+                                ) {
+                                    a.toggle_favorite_group(gid, cx);
+                                }
+                            } else {
+                                a.ungrouped_closed = false;
+                                cx.notify();
+                            }
+                        }
+                    }),
+                )
+            })
+            .on_drop(
+                cx.listener(move |a, src: &DragConnection, _, cx| {
+                    a.move_saved(src.0, id, None, cx)
+                }),
+            )
+            .on_click(cx.listener(move |a, _, w, cx| {
+                w.focus(&a.favorites_focus, cx);
+                if let Some(gid) = id {
+                    a.active_tab_mut().draft.sidebar_group = Some(gid);
+                    if !expanded {
+                        a.toggle_favorite_group(gid, cx);
+                    }
+                    cx.notify();
+                } else {
+                    a.ungrouped_closed = !a.ungrouped_closed;
+                    cx.notify();
+                }
+            }))
+            .context_menu(move |menu, _, _| favorite_menu::group(menu, &app, id))
+            .child(
+                div()
+                    .id(SharedString::from(format!("expand-{id:?}")))
+                    .p(px(3.))
+                    .on_click(cx.listener(move |a, _, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(gid) = id {
+                            a.toggle_favorite_group(gid, cx)
+                        } else {
+                            a.ungrouped_closed = !a.ungrouped_closed;
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        Icon::new(if expanded {
+                            Lucide::ChevronDown
+                        } else {
+                            Lucide::ChevronRight
+                        })
+                        .size(px(12.))
+                        .text_color(p.text_muted),
+                    ),
+            )
+            .child(
+                Icon::new(if expanded {
+                    Lucide::FolderOpen
+                } else {
+                    Lucide::Folder
+                })
+                .size(px(13.))
+                .text_color(p.text_muted),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .text_xs()
+                    .text_color(p.text_secondary)
+                    .child(name.to_owned()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_muted)
+                    .child(count.to_string()),
+            )
+            .into_any_element()
+    }
+
+    fn connection_row(
+        &self,
+        info: &ConnectionInfo,
+        depth: usize,
+        path: Option<&str>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = info.id;
+        let app = cx.entity();
+        let color = info.color_index;
+        let draft = &self.active_tab().draft;
+        let selected = draft.selected_favorite == Some(id) && draft.sidebar_group.is_none();
         let name = if info.name.trim().is_empty() {
             info.display_host().to_string()
         } else {
             info.name.clone()
         };
-        let indent = px((depth as f32) * 14.0 + 10.0);
-        let tint = favorite_tint(info.color_index);
+        let label = name.clone();
+        let tint = favorite_tint(color);
         let badge = match info.engine {
             EngineKind::Mysql => None,
             EngineKind::MariaDb => Some(t_str(Msg::EngineMariaDb)),
@@ -324,10 +458,10 @@ impl AceApp {
         };
 
         h_flex()
-            .id(SharedString::from(format!("fav-item-{}", info.id)))
-            .h(px(27.))
+            .id(SharedString::from(format!("fav-item-{id}")))
+            .h(px(if path.is_some() { 43. } else { 27. }))
             .w_full()
-            .pl(indent)
+            .pl(px(10. + depth as f32 * 14.))
             .pr(px(8.))
             .gap(px(7.))
             .items_center()
@@ -335,12 +469,22 @@ impl AceApp {
             .cursor_pointer()
             .when(selected, |el| el.bg(p.selected_bg))
             .when(!selected, |el| el.hover(|h| h.bg(p.hover_bg)))
-            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-                this.load_favorite(&info_clone, window, cx);
-                if ev.click_count() >= 2 {
-                    this.connect_active_tab(window, cx);
-                }
+            .on_click(cx.listener(move |a, ev: &ClickEvent, w, cx| {
+                w.focus(&a.favorites_focus, cx);
+                a.navigate_saved(Switch::Open(id, ev.click_count() >= 2), w, cx);
             }))
+            .when(path.is_none(), |el| {
+                el.on_drag(DragConnection(id), move |_, _, _, cx| {
+                    cx.new(|_| DragLabel(label.clone()))
+                })
+                .drag_over::<DragConnection>(move |s, _, _, _| s.bg(p.selected_bg))
+                .on_drop(cx.listener(move |a, src: &DragConnection, _, cx| {
+                    a.drop_on_sibling(src.0, id, cx)
+                }))
+            })
+            .context_menu(move |menu, w, cx| {
+                favorite_menu::connection(menu, &app, id, color, w, cx)
+            })
             .child(match tint {
                 Some(c) => div()
                     .size(px(8.))
@@ -362,7 +506,23 @@ impl AceApp {
                     .whitespace_nowrap()
                     .text_xs()
                     .text_color(p.text)
-                    .child(name),
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(name),
+                    )
+                    .when_some(path, |el, path| {
+                        el.child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(p.text_muted)
+                                .text_ellipsis()
+                                .overflow_hidden()
+                                .child(path.to_owned()),
+                        )
+                    }),
             )
             .when_some(badge, |el, b| {
                 el.child(
@@ -378,5 +538,4 @@ impl AceApp {
             })
             .into_any_element()
     }
-
 }

@@ -1,6 +1,5 @@
 //! Method group extracted from `root.rs` so `AceApp` stays the GPUI entity.
 
-use crate::gui::favorites::save_favorite_passwords;
 use crate::gui::root::AceApp;
 use crate::gui::runtime::{
     connect_session, fetch_database_columns, relation_table_names,
@@ -79,13 +78,7 @@ impl AceApp {
                             tokio_rt().spawn(async move {
                                 let _ = old_conn.close().await;
                             });
-                            let saved = this
-                                .tabs
-                                .iter()
-                                .find(|t| t.id == tab_id)
-                                .and_then(|tab| tab.draft.selected_favorite)
-                                .is_none_or(|id| save_favorite_passwords(id, &info));
-                            let mut session = this.build_workspace_session(
+                            let session = this.build_workspace_session(
                                 tab_id,
                                 info.clone(),
                                 bundle,
@@ -93,9 +86,6 @@ impl AceApp {
                                 window,
                                 cx,
                             );
-                            if !saved {
-                                session.status = t_str(Msg::FavoritePasswordSaveFailed).to_owned();
-                            }
                             if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == tab_id) {
                                 tab.draft.connecting = false;
                                 tab.session = Some(session);

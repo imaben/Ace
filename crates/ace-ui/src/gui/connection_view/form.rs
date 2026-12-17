@@ -11,6 +11,8 @@ use ace_core::{
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::Disableable as _;
+use crate::gui::favorites::NameAction;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex, Icon, Sizable as _, Size};
@@ -35,6 +37,18 @@ impl AceApp {
         let test_status = draft.test_status.clone();
         let tz = draft.timezone.clone();
         let is_selected_fav = draft.selected_favorite.is_some();
+        let changed = draft.changed(cx);
+        let heading = if draft.stale {
+            Msg::FavStale
+        } else if changed {
+            Msg::FavUnsaved
+        } else if draft.new_connection {
+            Msg::NewConnection
+        } else if is_selected_fav {
+            Msg::EditSavedConnection
+        } else {
+            Msg::EnterConnectionDetails
+        };
 
         let is_oracle = engine == EngineKind::Oracle;
         let shows_options = !matches!(engine, EngineKind::Sqlite | EngineKind::Oracle);
@@ -275,7 +289,7 @@ impl AceApp {
                     .justify_center()
                     .child(
                         v_flex()
-                            .w(px(480.))
+                            .w(px(520.))
                             .max_w_full()
                             .gap(px(12.))
                             .child(
@@ -287,7 +301,7 @@ impl AceApp {
                                         div()
                                             .text_xs()
                                             .text_color(p.text_muted)
-                                            .child(t(Msg::EnterConnectionDetails)),
+                                            .child(t(heading)),
                                     )
                                     .child(
                                         h_flex()
@@ -418,6 +432,7 @@ impl AceApp {
                                         Input::new(&draft.inputs.name).with_size(CONTROL_SIZE),
                                         p,
                                     ))
+                                    .child(form_row(t_str(Msg::ConnectionGroup), self.group_picker(cx), p))
                                     // Colour swatches
                                     .child(form_row(
                                         t_str(Msg::Colour),
@@ -742,6 +757,7 @@ impl AceApp {
                                         h_flex()
                                             .w_full()
                                             .mt(px(8.))
+                                            .flex_wrap()
                                             .pt(px(12.))
                                             .border_t_1()
                                             .border_color(p.hairline)
@@ -766,10 +782,19 @@ impl AceApp {
                                                     } else {
                                                         t_str(Msg::AddToFavorites)
                                                     })
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.save_current_favorite(cx);
+                                                    .disabled(connecting || testing || self.favorites_error || draft.stale || (is_selected_fav && !changed))
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        this.save_connection(None, window, cx);
                                                     })),
                                             )
+                                            .when(is_selected_fav, |row| row.child(
+                                                Button::new("fav-save-as").ghost().small()
+                                                    .label(t(Msg::FavSaveAs))
+                                                    .disabled(connecting || testing || self.favorites_error)
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        this.name_dialog(NameAction::SaveAs, window, cx);
+                                                    }))
+                                            ))
                                             .child(div().flex_1())
                                             .child(
                                                 div()

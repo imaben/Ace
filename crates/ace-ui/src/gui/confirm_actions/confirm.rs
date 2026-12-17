@@ -11,7 +11,7 @@ use crate::gui::state::{
 };
 use crate::i18n::{t_str, tf, Msg};
 use ace_core::EngineKind;
-use ace_store::{delete_password, save_favorites};
+
 use gpui_kit::*;
 
 impl AceApp {
@@ -52,26 +52,7 @@ impl AceApp {
                 self.confirm_quit_app(cx);
             }
             ConfirmAction::DeleteFavorite(id) => {
-                self.favorites.remove(id);
-                let database_removed = delete_password(&id.to_string()).is_ok();
-                let ssh_removed = delete_password(&format!("{id}:ssh")).is_ok();
-                let d = &mut self.active_tab_mut().draft;
-                if d.selected_favorite == Some(id) {
-                    d.selected_favorite = None;
-                    d.retained_password = None;
-                }
-                if d.selected_group == Some(id) {
-                    d.selected_group = None;
-                }
-                let _ = save_favorites(&self.favorites);
-                if !database_removed || !ssh_removed {
-                    self.modal = Some(ModalState::Notice {
-                        tone: NoticeTone::Error,
-                        title: t_str(Msg::FavoritePasswordDeleteFailed).to_owned(),
-                        message: t_str(Msg::FavoritePasswordDeleteDetails).to_owned(),
-                    });
-                }
-                cx.notify();
+                self.remove_saved_node(id,true,window,cx);
             }
             ConfirmAction::DropDatabase(db) => {
                 let engine = self

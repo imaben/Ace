@@ -180,6 +180,7 @@ impl AceApp {
                                             el.font_weight(FontWeight::MEDIUM).text_color(p.text)
                                         })
                                         .when(!is_active, |el| el.text_color(p.text_muted))
+                                        .when_some(tint, |el, color| el.text_color(color))
                                         .child(title),
                                 )
                                 .when(can_close, |el| {
@@ -465,6 +466,23 @@ impl AceApp {
                 }),
             ))
             .child(div().flex_1())
+            .when_some(favorite_tint(session.info.color_index), |el, tint| {
+                let name = if session.info.name.is_empty() {
+                    session.info.display_host().to_string()
+                } else {
+                    session.info.name.clone()
+                };
+                el.child(
+                    div()
+                        .max_w(px(155.))
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_xs()
+                        .text_color(tint)
+                        .child(name),
+                )
+            })
             // Status summary — content/query loading feedback lives in the pane badge,
             // so the toolbar stays a plain status line and avoids duplicate spinners.
             .child(

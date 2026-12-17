@@ -1,9 +1,9 @@
 //! Connection form draft state.
 
-use uuid::Uuid;
 use ace_core::{ConnectionMethod, EngineKind, TimeZoneMode};
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
+use uuid::Uuid;
 
 /// Inputs for the Sequel Ace Connection screen.
 pub struct ConnectionFormInputs {
@@ -38,7 +38,15 @@ pub struct ConnectionFormInputs {
 /// the Connection screen or connected to a live database Workspace).
 pub struct ConnectionDraft {
     pub selected_favorite: Option<Uuid>,
+    /// Destination in the form, independent of the focused sidebar group.
     pub selected_group: Option<Uuid>,
+    pub sidebar_group: Option<Uuid>,
+    pub baseline: u64,
+    pub stale: bool,
+    pub had_database_password: bool,
+    pub had_ssh_password: bool,
+    pub original_group: Option<Uuid>,
+    pub new_connection: bool,
     pub engine: EngineKind,
     pub method: ConnectionMethod,
     pub color_index: i32,
@@ -54,7 +62,69 @@ pub struct ConnectionDraft {
     pub connecting: bool,
     pub testing: bool,
     pub inputs: ConnectionFormInputs,
-    /// Password retained from favorite / keychain when not explicitly retyped.
-    pub retained_password: Option<String>,
     pub(crate) subscriptions: Vec<Subscription>,
+}
+
+impl ConnectionFormInputs {
+    pub fn fields(&self) -> [&Entity<InputState>; 24] {
+        [
+            &self.name,
+            &self.host,
+            &self.port,
+            &self.user,
+            &self.password,
+            &self.database,
+            &self.socket,
+            &self.ssh_host,
+            &self.ssh_user,
+            &self.ssh_password,
+            &self.ssh_port,
+            &self.ssh_key,
+            &self.ssh_remote_socket,
+            &self.aws_profile,
+            &self.aws_region,
+            &self.vault_host,
+            &self.vault_port,
+            &self.vault_oidc,
+            &self.vault_mount,
+            &self.vault_role,
+            &self.ssl_key,
+            &self.ssl_cert,
+            &self.ssl_ca,
+            &self.timezone_fixed,
+        ]
+    }
+}
+
+impl ConnectionDraft {
+    // Compare raw inputs (including invalid ports) without retaining another credential copy.
+    fn signature(&self, cx: &App) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for field in self.inputs.fields() {
+            field.read(cx).value().as_ref().hash(&mut h);
+        }
+        format!("{:?}{:?}{:?}", self.engine, self.method, self.timezone).hash(&mut h);
+        self.color_index.hash(&mut h);
+        [
+            self.use_ssl,
+            self.verify_server_cert,
+            self.request_rsa_key,
+            self.allow_data_local_infile,
+            self.enable_cleartext_plugin,
+            self.use_compression,
+        ]
+        .hash(&mut h);
+        h.finish()
+    }
+    pub fn mark_clean(&mut self, cx: &App) {
+        self.baseline = self.signature(cx);
+        self.original_group = self.selected_group;
+    }
+    pub fn fields_unchanged(&self, cx: &App) -> bool {
+        self.signature(cx) == self.baseline
+    }
+    pub fn changed(&self, cx: &App) -> bool {
+        self.selected_group != self.original_group || self.signature(cx) != self.baseline
+    }
 }

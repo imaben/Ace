@@ -339,8 +339,15 @@ pub enum ModalState {
         selected_proc_row: Option<usize>,
         error: Option<String>,
     },
-    NewGroup {
+    FavoriteName {
         name: Entity<InputState>,
+        action: crate::gui::favorites::NameAction,
+        invalid: bool,
+    },
+    FavoriteSwitch(crate::gui::favorites::Switch),
+    DeleteGroup {
+        id: Uuid,
+        destroy: bool,
     },
     Settings {
         limit_results: bool,

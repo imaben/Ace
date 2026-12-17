@@ -1,7 +1,6 @@
 //! Method group extracted from `root.rs` so `AceApp` stays the GPUI entity.
 
 use crate::gui::console::ConsoleLog;
-use crate::gui::favorites::save_favorite_passwords;
 use crate::gui::root::{
     read_input_val, refresh_draft_placeholders, set_input_val,
     AceApp,
@@ -15,7 +14,7 @@ use crate::gui::state::{
     WorkspaceSession,
 };
 use crate::gui::window_tabs::DuplicateTabSnapshot;
-use crate::i18n::{t_str, tf, Msg};
+use crate::i18n::{tf, Msg};
 #[cfg(windows)]
 use crate::i18n::{filter_ops_localized, t};
 use crate::views::MainViewTab;
@@ -92,11 +91,7 @@ impl AceApp {
         info.user = read_input_val(&d.inputs.user, cx);
 
         let typed_pwd = read_input_val(&d.inputs.password, cx);
-        info.password = if !typed_pwd.is_empty() {
-            Some(typed_pwd)
-        } else {
-            d.retained_password.clone()
-        };
+        info.password = (!typed_pwd.is_empty()).then_some(typed_pwd);
 
         let db = read_input_val(&d.inputs.database, cx);
         info.database = if db.trim().is_empty() { None } else { Some(db) };
@@ -331,14 +326,7 @@ impl AceApp {
             this.update_in(cx, |this, window, cx| {
                 match res {
                     Ok(bundle) => {
-                        // Persist updated password if connecting via an existing saved favorite
-                        let saved = this
-                            .tabs
-                            .iter()
-                            .find(|t| t.id == tab_id)
-                            .and_then(|tab| tab.draft.selected_favorite)
-                            .is_none_or(|id| save_favorite_passwords(id, &info));
-                        let mut session = this.build_workspace_session(
+                        let session = this.build_workspace_session(
                             tab_id,
                             info.clone(),
                             bundle,
@@ -346,9 +334,6 @@ impl AceApp {
                             window,
                             cx,
                         );
-                        if !saved {
-                            session.status = t_str(Msg::FavoritePasswordSaveFailed).to_owned();
-                        }
                         if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == tab_id) {
                             tab.draft.connecting = false;
                             tab.session = Some(session);

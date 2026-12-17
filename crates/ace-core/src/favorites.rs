@@ -1,3 +1,4 @@
+mod organize;
 use crate::connection::ConnectionInfo;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -110,37 +111,19 @@ impl FavoritesTree {
             .collect()
     }
 
-    /// Sequel Ace style: whitespace-separated tokens AND-matched against name/host
-    /// (group names are not matched; empty query returns all).
+    /// All search tokens must match the connection name, host or group path.
     pub fn search(&self, query: &str) -> Vec<&ConnectionInfo> {
-        let tokens: Vec<String> = query
-            .split_whitespace()
-            .map(|t| t.to_lowercase())
-            .filter(|t| !t.is_empty())
-            .collect();
-        self.all_connections()
-            .into_iter()
-            .filter(|c| {
-                if tokens.is_empty() {
-                    return true;
-                }
-                let name = c.name.to_lowercase();
-                let host = c.host.to_lowercase();
-                tokens
-                    .iter()
-                    .all(|t| name.contains(t) || host.contains(t))
-            })
-            .collect()
+        self.search_with_paths(query, "").into_iter().map(|(info, _)| info).collect()
     }
 
     pub fn duplicate_connection(&mut self, id: Uuid) -> Option<Uuid> {
         let info = self.all_connections().into_iter().find(|c| c.id == id)?.clone();
-        let mut copy = info.clone();
+        let mut copy = info.without_secrets();
         copy.id = Uuid::new_v4();
         copy.name = format!("{} Copy", info.name);
-        copy.password = None;
+        copy.keychain_id = Some(copy.id.to_string());
         let new_id = copy.id;
-        self.add_root(FavoriteNode::connection(copy));
+        self.insert_into(self.parent_of(id), FavoriteNode::connection(copy))?;
         Some(new_id)
     }
 

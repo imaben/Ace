@@ -42,6 +42,7 @@ actions!(
         TabQuery,
         RunQueryAll,
         RunQueryCurrent,
+        FavoriteNewTab,
         NewWindowTab,
         CloseWindowTab,
         DuplicateConnectionTab,
@@ -62,6 +63,9 @@ pub struct AceApp {
     pub(crate) tabs: Vec<WorkspaceTab>,
     pub(crate) active_tab: usize,
     pub(crate) favorites: FavoritesTree,
+    pub(crate) favorites_error: bool,
+    pub(crate) favorites_focus: FocusHandle,
+    pub(crate) ungrouped_closed: bool,
     pub(crate) query_history: Vec<HistoryEntry>,
     pub(crate) query_favorites: Vec<QueryFavorite>,
     pub(crate) pinned_tables: Vec<(String, String)>,
@@ -244,6 +248,10 @@ pub(crate) fn create_draft(window: &mut Window, cx: &mut Context<AceApp>) -> Con
     let mut draft = ConnectionDraft {
         selected_favorite: None,
         selected_group: None,
+        sidebar_group: None,
+        original_group: None,
+        baseline: 0,
+        new_connection: false,
         engine: EngineKind::Mysql,
         method: ConnectionMethod::Tcp,
         color_index: -1,
@@ -259,10 +267,13 @@ pub(crate) fn create_draft(window: &mut Window, cx: &mut Context<AceApp>) -> Con
         connecting: false,
         testing: false,
         inputs,
-        retained_password: None,
+        stale: false,
+        had_database_password: false,
+        had_ssh_password: false,
         subscriptions: Vec::new(),
     };
     bind_draft_inputs(&mut draft, window, cx);
+    draft.mark_clean(cx);
     draft
 }
 
@@ -274,7 +285,7 @@ pub(crate) fn bind_draft_inputs(
     let inputs = &draft.inputs;
     let mut subs = Vec::new();
     // Live filter favorites & live tab title updates
-    for live_in in [&inputs.favorites_search, &inputs.name] {
+    for live_in in inputs.fields().into_iter().chain([&inputs.favorites_search]) {
         subs.push(
             cx.subscribe_in(live_in, window, |_this, _, ev: &InputEvent, _w, cx| {
                 if matches!(ev, InputEvent::Change) {
@@ -295,7 +306,7 @@ pub(crate) fn bind_draft_inputs(
     ] {
         subs.push(
             cx.subscribe_in(submit_in, window, |this, _, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
+                if this.modal.is_none() && matches!(ev, InputEvent::PressEnter { .. }) {
                     this.connect_active_tab(window, cx);
                 }
             }),
@@ -342,20 +353,18 @@ impl AceApp {
         );
         apply_theme(dark_mode, Some(window), cx);
 
-        let mut favorites = load_favorites().unwrap_or_default();
-        if favorites.roots.is_empty() {
+        let loaded = load_favorites();
+        let mut favorites_error = loaded.is_err();
+        let mut favorites = loaded.unwrap_or_default();
+        if !ace_store::favorites_path().exists() && !favorites_error {
             let mut local_mysql = ConnectionInfo::mysql_local();
             local_mysql.name = t_str(Msg::LocalMysql).to_string();
             local_mysql.color_index = 4;
 
-            let mut grp = FavoriteNode::group(t_str(Msg::Favorites));
-            if let FavoriteNode::Group { children, .. } = &mut grp {
-                children.push(FavoriteNode::connection(local_mysql));
-            }
-            favorites.add_root(grp);
-            let _ = save_favorites(&favorites);
+            favorites.add_root(FavoriteNode::connection(local_mysql));
+            favorites_error = save_favorites(&favorites).is_err();
         } else if strip_bundled_demo_favorites(&mut favorites) {
-            let _ = save_favorites(&favorites);
+            favorites_error = save_favorites(&favorites).is_err();
         }
 
         let history = HistoryStore::open().ok();
@@ -394,6 +403,9 @@ impl AceApp {
             tabs: vec![first_tab],
             active_tab: 0,
             favorites,
+            favorites_error,
+            favorites_focus: cx.focus_handle(),
+            ungrouped_closed: false,
             query_history,
             query_favorites,
             pinned_tables,
@@ -453,7 +465,7 @@ impl AceApp {
     }
 
     pub(crate) fn switch_tab(&mut self, idx: usize, cx: &mut Context<Self>) {
-        if idx < self.tabs.len() {
+        if self.modal.is_none() && idx < self.tabs.len() {
             self.active_tab = idx;
             cx.notify();
         }
@@ -468,6 +480,9 @@ impl AceApp {
     }
 
     pub(crate) fn close_tab(&mut self, idx: usize, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal.is_some() {
+            return;
+        }
         let Some(new_active) = active_index_after_close(self.tabs.len(), self.active_tab, idx)
         else {
             return;
@@ -576,6 +591,15 @@ impl Render for AceApp {
             }))
             .on_action(cx.listener(|this, _: &TabQuery, _, cx| {
                 this.set_main_tab(MainViewTab::CustomQuery, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FavoriteNewTab, window, cx| {
+                if this.modal.is_none() && this.favorites_focus.is_focused(window) {
+                    let d = &this.active_tab().draft;
+                    if let (None, Some(id)) = (d.sidebar_group, d.selected_favorite) {
+                        this.new_tab(window, cx);
+                        this.run_saved_action(super::favorites::Switch::Open(id, true), window, cx);
+                    }
+                }
             }))
             .on_action(cx.listener(|this, _: &RunQueryCurrent, window, cx| {
                 if let Some(s) = this.active_tab().session.as_ref() {
@@ -887,6 +911,7 @@ pub fn run_gui() {
             mod_binding("cmd-r", "ctrl-r", RunQueryCurrent, Some("AceApp")),
             mod_binding("cmd-shift-r", "ctrl-shift-r", RunQueryAll, Some("AceApp")),
             mod_binding("cmd-enter", "ctrl-enter", RunQueryCurrent, Some("AceApp")),
+            mod_binding("cmd-enter", "ctrl-enter", FavoriteNewTab, Some("FavoriteList")),
             mod_binding(
                 "cmd-shift-enter",
                 "ctrl-shift-enter",
