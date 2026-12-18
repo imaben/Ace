@@ -11,7 +11,7 @@ use crate::i18n::{t, tf, Msg};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState};
-use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable, ResizableState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::table::DataTable;
 use gpui_kit::component::{
@@ -429,10 +429,18 @@ impl AceApp {
             });
 
         let main_query_split = v_resizable("query-editor-split")
+            .on_resize(cx.listener(|this, state: &Entity<ResizableState>, _window, cx| {
+                if let Some(height) = state.read(cx).sizes().first().copied() {
+                    this.save_query_editor_height(f32::from(height));
+                }
+            }))
             .child(
                 resizable_panel()
-                    .size(px(230.))
-                    .size_range(px(100.)..px(520.))
+                    .size(px(self.query_editor_height))
+                    .size_range(
+                        px(ace_core::QUERY_EDITOR_HEIGHT_MIN_PX)
+                            ..px(ace_core::QUERY_EDITOR_HEIGHT_MAX_PX),
+                    )
                     .child(editor_pane),
             )
             .child(resizable_panel().child(result_pane));

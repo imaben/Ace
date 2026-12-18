@@ -8,6 +8,8 @@ pub struct AppSettings {
     pub network: NetworkSettings,
     pub mcp: McpSettings,
     pub appearance: AppearanceSettings,
+    #[serde(default)]
+    pub layout: LayoutSettings,
 }
 
 impl Default for AppSettings {
@@ -19,6 +21,7 @@ impl Default for AppSettings {
             network: NetworkSettings::default(),
             mcp: McpSettings::default(),
             appearance: AppearanceSettings::default(),
+            layout: LayoutSettings::default(),
         }
     }
 }
@@ -170,6 +173,43 @@ impl Default for AppearanceSettings {
     }
 }
 
+pub const DEFAULT_QUERY_EDITOR_HEIGHT_PX: f32 = 230.0;
+pub const QUERY_EDITOR_HEIGHT_MIN_PX: f32 = 100.0;
+pub const QUERY_EDITOR_HEIGHT_MAX_PX: f32 = 520.0;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayoutSettings {
+    #[serde(default = "default_query_editor_height_px")]
+    pub query_editor_height_px: f32,
+}
+
+fn default_query_editor_height_px() -> f32 {
+    DEFAULT_QUERY_EDITOR_HEIGHT_PX
+}
+
+pub fn clamp_query_editor_height(height: f32) -> f32 {
+    if !height.is_finite() {
+        return DEFAULT_QUERY_EDITOR_HEIGHT_PX;
+    }
+    height
+        .round()
+        .clamp(QUERY_EDITOR_HEIGHT_MIN_PX, QUERY_EDITOR_HEIGHT_MAX_PX)
+}
+
+impl LayoutSettings {
+    pub fn clamped_query_editor_height(&self) -> f32 {
+        clamp_query_editor_height(self.query_editor_height_px)
+    }
+}
+
+impl Default for LayoutSettings {
+    fn default() -> Self {
+        Self {
+            query_editor_height_px: DEFAULT_QUERY_EDITOR_HEIGHT_PX,
+        }
+    }
+}
+
 impl AppSettings {
     pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
         toml::to_string_pretty(self)
@@ -201,6 +241,7 @@ mod tests {
         settings.general.check_for_updates = false;
         settings.table.rows_per_page = 200;
         settings.appearance.theme_mode = ThemeMode::Dark;
+        settings.layout.query_editor_height_px = 360.0;
         settings.mcp.enabled = true;
         settings.mcp.bind_port = 4000;
         settings.mcp.auth_token = None;
@@ -257,6 +298,21 @@ theme_mode = "system"
         assert_eq!(parsed.appearance.theme_mode, ThemeMode::System);
         assert!(parsed.table.limit_results);
         assert_eq!(parsed.table.page_size(), 1000);
+        assert_eq!(
+            parsed.layout.query_editor_height_px,
+            DEFAULT_QUERY_EDITOR_HEIGHT_PX
+        );
+    }
+
+    #[test]
+    fn clamp_query_editor_height_enforces_bounds() {
+        assert_eq!(clamp_query_editor_height(40.0), QUERY_EDITOR_HEIGHT_MIN_PX);
+        assert_eq!(clamp_query_editor_height(900.0), QUERY_EDITOR_HEIGHT_MAX_PX);
+        assert_eq!(clamp_query_editor_height(312.6), 313.0);
+        assert_eq!(
+            clamp_query_editor_height(f32::NAN),
+            DEFAULT_QUERY_EDITOR_HEIGHT_PX
+        );
     }
 
     #[test]

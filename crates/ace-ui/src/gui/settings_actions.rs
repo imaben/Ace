@@ -105,6 +105,17 @@ impl AceApp {
         }
         cx.notify();
     }
+
+    pub(crate) fn save_query_editor_height(&mut self, height: f32) {
+        let clamped = ace_core::clamp_query_editor_height(height);
+        if (self.query_editor_height - clamped).abs() < 0.5 {
+            return;
+        }
+        self.query_editor_height = clamped;
+        if let Err(err) = persist_query_editor_height(clamped) {
+            tracing::warn!("failed to save query editor height: {err}");
+        }
+    }
 }
 
 fn apply_locale_without_overwriting(setting: &str, cx: &mut App) {
@@ -136,4 +147,16 @@ pub(crate) fn load_theme_mode() -> ThemeMode {
     ace_store::load_settings()
         .map(|s| s.appearance.theme_mode)
         .unwrap_or_default()
+}
+
+pub(crate) fn load_query_editor_height() -> f32 {
+    ace_store::load_settings()
+        .map(|s| s.layout.clamped_query_editor_height())
+        .unwrap_or(ace_core::DEFAULT_QUERY_EDITOR_HEIGHT_PX)
+}
+
+pub(crate) fn persist_query_editor_height(height: f32) -> ace_core::AceResult<()> {
+    let mut settings = ace_store::load_settings()?;
+    settings.layout.query_editor_height_px = ace_core::clamp_query_editor_height(height);
+    ace_store::save_settings(&settings)
 }
