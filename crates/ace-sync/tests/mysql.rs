@@ -520,10 +520,13 @@ async fn mysql_cancels_query_and_caps_retained_rows() {
     let port = std::env::var("ACE_SYNC_TEST_MYSQL_PORT").unwrap();
     let endpoint = endpoint(&port, "ace_sync_source").await;
     let cancel = CancelToken::new();
-    let query =
-        endpoint
-            .connection
-            .execute("SELECT SLEEP(10)", QueryOptions::default(), cancel.clone());
+    // A bare `SELECT SLEEP(10)` catches KILL QUERY and returns `1` without error
+    // 1317 on MySQL 8.0; scanning a derived multi-row table surfaces ER_QUERY_INTERRUPTED.
+    let query = endpoint.connection.execute(
+        "SELECT SLEEP(10) FROM (SELECT 1 UNION ALL SELECT 2) t",
+        QueryOptions::default(),
+        cancel.clone(),
+    );
     let (result, ()) = tokio::join!(query, async {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         cancel.cancel();
