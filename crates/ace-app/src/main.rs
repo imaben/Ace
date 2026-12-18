@@ -60,19 +60,13 @@ enum Commands {
         #[arg(long, default_value = "csv")]
         format: String,
     },
-    Mcp {
-        #[arg(long, default_value = "127.0.0.1")]
-        host: String,
-        #[arg(long, default_value_t = 3847)]
-        port: u16,
-        #[arg(long, default_value_t = true)]
-        read_only: bool,
-    },
     Info,
     UpdateCheck,
 }
 
 fn main() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
     #[cfg(target_os = "windows")]
     attach_parent_console_if_cli();
 
@@ -112,15 +106,6 @@ fn main() {
         } => {
             let rt = tokio::runtime::Runtime::new().unwrap();
             rt.block_on(runtime::run_export(&url, &sql, &output, &format))
-                .unwrap();
-        }
-        Commands::Mcp {
-            host,
-            port,
-            read_only,
-        } => {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(runtime::run_mcp(&host, port, read_only))
                 .unwrap();
         }
         Commands::UpdateCheck => {

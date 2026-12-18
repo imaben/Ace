@@ -1,8 +1,7 @@
-use ace_core::{parse_connection_string, AceError, McpSettings};
+use ace_core::{parse_connection_string, AceError};
 use ace_driver::query::{CancelToken, QueryOptions};
 use ace_driver::DriverRegistry;
 use ace_io::export::{export_query_result, ExportFormat, ExportOptions};
-use ace_mcp::{McpServer, McpState};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -77,21 +76,5 @@ pub async fn run_export(url: &str, sql: &str, output: &str, format: &str) -> any
         },
     )?;
     println!("exported {n} rows to {output}");
-    Ok(())
-}
-
-pub async fn run_mcp(host: &str, port: u16, read_only: bool) -> anyhow::Result<()> {
-    let settings = McpSettings {
-        enabled: true,
-        bind_host: host.to_string(),
-        bind_port: port,
-        read_only,
-        auth_token: None,
-    };
-    let state = Arc::new(McpState::new(settings));
-    let handle = McpServer::start(state).await?;
-    println!("MCP server on http://{host}:{port}/mcp (Ctrl+C to stop)");
-    tokio::signal::ctrl_c().await?;
-    handle.stop();
     Ok(())
 }

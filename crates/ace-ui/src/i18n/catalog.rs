@@ -651,7 +651,6 @@ define_messages! {
     PrefEditor => { en: "Editor", zh: "编辑器" },
     PrefNetwork => { en: "Network", zh: "网络" },
     PrefNotifications => { en: "Notifications", zh: "通知" },
-    PrefMcpServer => { en: "MCP Server", zh: "MCP 服务器" },
     QueryN => { en: "Query {n}", zh: "查询 {n}" },
     CompletionAlias => { en: "alias → {table}", zh: "别名 → {table}" },
     CompletionDatabase => { en: "database", zh: "数据库" },

@@ -29,7 +29,7 @@ credentials or production data to personal git-commit addresses.
 Ace stores user data outside the application binary. On a typical install
 these files can contain connection details or passwords:
 
-- `settings.toml` — app preferences; may include an optional MCP auth token
+- `settings.toml` — app preferences
 - `favorites.json` — saved connections (passwords are intended to be stored
   separately)
 - `credentials.json` — saved passwords in a local JSON file (Unix file mode

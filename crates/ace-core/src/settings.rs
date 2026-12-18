@@ -6,7 +6,6 @@ pub struct AppSettings {
     pub table: TableSettings,
     pub editor: EditorSettings,
     pub network: NetworkSettings,
-    pub mcp: McpSettings,
     pub appearance: AppearanceSettings,
     #[serde(default)]
     pub layout: LayoutSettings,
@@ -19,7 +18,6 @@ impl Default for AppSettings {
             table: TableSettings::default(),
             editor: EditorSettings::default(),
             network: NetworkSettings::default(),
-            mcp: McpSettings::default(),
             appearance: AppearanceSettings::default(),
             layout: LayoutSettings::default(),
         }
@@ -130,27 +128,6 @@ impl Default for NetworkSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct McpSettings {
-    pub enabled: bool,
-    pub bind_host: String,
-    pub bind_port: u16,
-    pub read_only: bool,
-    pub auth_token: Option<String>,
-}
-
-impl Default for McpSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            bind_host: "127.0.0.1".into(),
-            bind_port: 3847,
-            read_only: true,
-            auth_token: None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemeMode {
@@ -242,9 +219,6 @@ mod tests {
         settings.table.rows_per_page = 200;
         settings.appearance.theme_mode = ThemeMode::Dark;
         settings.layout.query_editor_height_px = 360.0;
-        settings.mcp.enabled = true;
-        settings.mcp.bind_port = 4000;
-        settings.mcp.auth_token = None;
         let parsed = AppSettings::from_toml(&settings.to_toml().unwrap()).unwrap();
         assert_eq!(parsed, settings);
     }

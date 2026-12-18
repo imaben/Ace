@@ -8,7 +8,6 @@ pub enum PrefPane {
     Editor,
     Network,
     Notifications,
-    Mcp,
 }
 
 impl PrefPane {
@@ -19,7 +18,6 @@ impl PrefPane {
             Self::Editor => "Editor",
             Self::Network => "Network",
             Self::Notifications => "Notifications",
-            Self::Mcp => "MCP Server",
         }
     }
 
@@ -31,7 +29,6 @@ impl PrefPane {
             Self::Editor => Msg::PrefEditor,
             Self::Network => Msg::PrefNetwork,
             Self::Notifications => Msg::PrefNotifications,
-            Self::Mcp => Msg::PrefMcpServer,
         })
     }
 
@@ -42,7 +39,6 @@ impl PrefPane {
             Self::Editor,
             Self::Network,
             Self::Notifications,
-            Self::Mcp,
         ]
     }
 }

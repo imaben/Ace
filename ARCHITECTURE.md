@@ -3,7 +3,7 @@
 ```
 ace-app  ->  ace-ui (GPUI desktop app)
          ->  ace-sync (schema diff, data comparison and execution)
-         ->  ace-mcp / ace-bundle / ace-io / ace-store / ace-net
+         ->  ace-bundle / ace-io / ace-store / ace-net
          ->  ace-driver <- ace-mysql | ace-postgres | ace-sqlite
          ->  ace-sql / ace-core
 ```

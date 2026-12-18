@@ -169,7 +169,6 @@ dependencies = [
  "ace-core",
  "ace-driver",
  "ace-io",
- "ace-mcp",
  "ace-mysql",
  "ace-net",
  "ace-oracle",
@@ -181,6 +180,7 @@ dependencies = [
  "ace-update",
  "anyhow",
  "clap",
+ "rustls",
  "serde_json",
  "tokio",
  "tracing-subscriber",
@@ -240,22 +240,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ace-mcp"
-version = "0.2.0"
-dependencies = [
- "ace-core",
- "ace-driver",
- "ace-sql",
- "axum",
- "parking_lot",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "ace-mysql"
 version = "0.2.0"
 dependencies = [
@@ -279,6 +263,7 @@ dependencies = [
  "directories",
  "hex",
  "reqwest",
+ "rustls",
  "serde",
  "sha2 0.10.9",
  "tokio",
@@ -424,6 +409,7 @@ dependencies = [
  "minisign",
  "minisign-verify",
  "reqwest",
+ "rustls",
  "semver",
  "serde",
  "serde_json",

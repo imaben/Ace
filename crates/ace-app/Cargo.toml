@@ -17,7 +17,6 @@ path = "src/main.rs"
 ace-core = { workspace = true }
 ace-driver = { workspace = true }
 ace-io = { workspace = true }
-ace-mcp = { workspace = true }
 ace-mysql = { workspace = true }
 ace-net = { workspace = true }
 ace-oracle = { workspace = true }
@@ -29,6 +28,7 @@ ace-update = { workspace = true }
 ace-ui = { workspace = true }
 anyhow = { workspace = true }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+rustls = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 tracing-subscriber = { workspace = true }

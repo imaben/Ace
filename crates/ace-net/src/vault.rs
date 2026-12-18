@@ -50,6 +50,7 @@ pub async fn fetch_vault_credentials(
 
     let url = format!("{}/v1/{}", address, path.trim_matches('/'));
 
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let client = reqwest::Client::new();
     let resp = client
         .get(&url)
