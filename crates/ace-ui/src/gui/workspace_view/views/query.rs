@@ -10,7 +10,7 @@ use crate::gui::theme::Palette;
 use crate::i18n::{t, tf, Msg};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Editor;
+use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::table::DataTable;
@@ -19,8 +19,65 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
+use std::rc::Rc;
 
 use super::super::widgets::one_line_trim;
+
+/// Windows mouse wheels often request many lines per notch (commonly 10). The
+/// query editor pane is only ~10 rows tall, so an uncapped notch skips almost a
+/// full page. Cap ordinary line deltas; leave pixel/trackpad scrolling alone.
+const QUERY_EDITOR_WHEEL_LINE_CAP: f32 = 3.0;
+
+/// Capture-phase overlay that dampens mouse-wheel line scrolling over the SQL
+/// editor without blocking clicks or typing.
+fn query_editor_wheel_dampen(editor: Entity<EditorState>) -> impl IntoElement {
+    canvas(
+        |_bounds, _, _| {},
+        move |bounds, _, window, _| {
+            let pending = Rc::new(Cell::new(None::<Point<Pixels>>));
+            window.on_mouse_event({
+                let editor = editor.clone();
+                move |event: &ScrollEvent, phase, window, cx| {
+                    if !phase.capture() || !bounds.contains(&event.position) {
+                        return;
+                    }
+                    let ScrollDelta::Lines(lines) = event.delta else {
+                        return;
+                    };
+                    if !lines.x.is_finite() || !lines.y.is_finite() {
+                        return;
+                    }
+                    if lines.x == 0. && lines.y == 0. {
+                        return;
+                    }
+
+                    let capped = point(
+                        lines.x.clamp(-QUERY_EDITOR_WHEEL_LINE_CAP, QUERY_EDITOR_WHEEL_LINE_CAP),
+                        lines.y.clamp(-QUERY_EDITOR_WHEEL_LINE_CAP, QUERY_EDITOR_WHEEL_LINE_CAP),
+                    );
+                    // Already within the cap — let the editor handle it normally.
+                    if capped == lines {
+                        return;
+                    }
+
+                    editor.update(cx, |ed, cx| {
+                        let line_height = ed.line_height().unwrap_or_else(|| window.line_height());
+                        let delta = point(line_height * capped.x, line_height * capped.y);
+                        let base = pending.get().unwrap_or_else(|| ed.scroll_offset());
+                        let next = base + delta;
+                        pending.set(Some(next));
+                        ed.set_scroll_offset(next, cx);
+                    });
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
 
 impl AceApp {
     pub(crate) fn render_query_view(
@@ -210,12 +267,18 @@ impl AceApp {
             )
             // Multi-line SQL Code Editor with syntax highlighting & line numbers
             .child(
-                div().flex_1().min_h_0().w_full().child(
-                    Editor::new(&session.query_editor)
-                        .h_full()
-                        .bordered(false)
-                        .small(),
-                ),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        Editor::new(&session.query_editor)
+                            .h_full()
+                            .bordered(false)
+                            .small(),
+                    )
+                    .child(query_editor_wheel_dampen(session.query_editor.clone())),
             );
 
         let result_pane = v_flex()
