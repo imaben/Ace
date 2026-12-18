@@ -281,13 +281,23 @@ fn detach_tab(drag: TabDrag, cx: &mut App) {
     if movable_tab_index(source.read(cx), drag.tab_id, true).is_none() {
         return;
     }
-    let Some(target) = crate::gui::root::open_empty_workspace_window(cx) else {
-        return;
-    };
-    let target_window = target.read(cx).tab_drop_target.window;
-    if !move_tab(drag, target, true, cx) {
-        let _ = target_window.update(cx, |_, window, _| window.remove_window());
-    }
+    let task = crate::gui::root::open_empty_workspace_window(cx);
+    cx.spawn(async move |cx| {
+        let target = match task.await {
+            Ok((_, target)) => target,
+            Err(err) => {
+                tracing::error!("Failed to open Ace window: {err:?}");
+                return;
+            }
+        };
+        cx.update(|cx| {
+            let target_window = target.read(cx).tab_drop_target.window;
+            if !move_tab(drag, target, true, cx) {
+                let _ = target_window.update(cx, |_, window, _| window.remove_window());
+            }
+        });
+    })
+    .detach();
 }
 
 fn move_tab(drag: TabDrag, target: Entity<AceApp>, detach: bool, cx: &mut App) -> bool {

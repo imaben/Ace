@@ -778,11 +778,19 @@ impl AssetSource for AceAssets {
 }
 
 pub(crate) fn open_main_window(cx: &mut App) {
-    let _ = open_window_with(workspace_window_options(cx), cx, None);
+    let task = open_window_with(workspace_window_options(cx), cx, None);
+    cx.spawn(async move |_| {
+        if let Err(err) = task.await {
+            tracing::error!("Failed to open Ace window: {err:?}");
+        }
+    })
+    .detach();
 }
 
 #[cfg(windows)]
-pub(crate) fn open_empty_workspace_window(cx: &mut App) -> Option<Entity<AceApp>> {
+pub(crate) fn open_empty_workspace_window(
+    cx: &mut App,
+) -> Task<Result<(AnyWindowHandle, Entity<AceApp>)>> {
     open_window_with(workspace_window_options(cx), cx, None)
 }
 
@@ -810,16 +818,24 @@ pub(crate) fn open_connected_window(
     snapshot: crate::gui::window_tabs::DuplicateTabSnapshot,
     cx: &mut App,
 ) {
-    let _ = open_window_with(workspace_window_options(cx), cx, Some(snapshot));
-    cx.activate(true);
+    let task = open_window_with(workspace_window_options(cx), cx, Some(snapshot));
+    cx.spawn(async move |cx| match task.await {
+        Ok(_) => {
+            cx.update(|cx| cx.activate(true));
+        }
+        Err(err) => {
+            tracing::error!("Failed to open Ace window: {err:?}");
+        }
+    })
+    .detach();
 }
 
 fn open_window_with(
     opts: WindowOptions,
     cx: &mut App,
     snapshot: Option<crate::gui::window_tabs::DuplicateTabSnapshot>,
-) -> Option<Entity<AceApp>> {
-    match open_window(opts, cx, |window, cx| {
+) -> Task<Result<(AnyWindowHandle, Entity<AceApp>)>> {
+    open_window(opts, cx, move |window, cx| {
         let view = cx.new(|cx| AceApp::new(window, cx));
         crate::gui::query_stash::register_instance(view.downgrade());
         crate::gui::updater_watch::watch(view.clone(), window, cx);
@@ -839,13 +855,7 @@ fn open_window_with(
             });
         }
         view
-    }) {
-        Ok((_, view)) => Some(view),
-        Err(err) => {
-            tracing::error!("Failed to open Ace window: {err:?}");
-            None
-        }
-    }
+    })
 }
 
 pub fn run_gui() {
