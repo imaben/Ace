@@ -27,3 +27,6 @@ tracing = { workspace = true }
 axum = { workspace = true }
 minisign = "0.7"
 tokio = { workspace = true, features = ["io-util"] }
+
+[lints]
+workspace = true

@@ -76,6 +76,19 @@ percent-encoding = "2"
 url = "2"
 sys-locale = "0.3"
 
+[workspace.lints.clippy]
+# Allow legacy lints already present in the tree so local and CI Clippy runs
+# enforce the exact same `-D warnings` baseline without flag duplication.
+field_reassign_with_default = "allow"
+too_many_arguments = "allow"
+large_enum_variant = "allow"
+derivable_impls = "allow"
+redundant_closure = "allow"
+len_without_is_empty = "allow"
+type_complexity = "allow"
+if_same_then_else = "allow"
+new_without_default = "allow"
+
 [profile.release]
 opt-level = "z"
 lto = true

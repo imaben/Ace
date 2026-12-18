@@ -2,12 +2,32 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - ".github/assets/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/PULL_REQUEST_TEMPLATE.md"
+      - "LICENSE"
+      - "NOTICE"
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - ".github/assets/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/PULL_REQUEST_TEMPLATE.md"
+      - "LICENSE"
+      - "NOTICE"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
-  RUST_TOOLCHAIN: "1.100.0"
 
 jobs:
   test:
@@ -20,97 +40,82 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install Linux system dependencies
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            pkg-config \
-            libfontconfig1-dev \
-            libfreetype-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libxcb1-dev \
-            libxcb-xkb-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libx11-dev \
-            libwayland-dev \
-            libvulkan-dev \
-            libssl-dev \
-            cmake
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # pin rust-toolchain
+        uses: ./.github/actions/setup-linux-deps
+      - name: Setup Rust toolchain and cache
+        uses: ./.github/actions/setup-rust
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Check formatting
-        # The existing tree is not uniformly rustfmt-clean. Keep this visible
-        # in CI, but do not fail the job until a dedicated formatting pass
-        # is agreed. Format files you touch; do not reformat the whole tree
-        # in unrelated pull requests.
+        # Formatting is OS-independent; run once on Linux. The existing tree is
+        # not uniformly rustfmt-clean, so keep this visible without failing CI
+        # until a dedicated formatting pass is agreed.
+        if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all -- --check
         continue-on-error: true
-      - name: Build
-        run: cargo build --workspace
-      - name: Test
-        run: cargo test --workspace --all-features
+      - name: Test workspace
+        run: cargo test --workspace --all-targets
       - name: Clippy
-        # Deny new warnings, but allow lints already present in the tree so
-        # phase-1 CI can gate quality without a full-repo style cleanup.
-        run: >
-          cargo clippy --workspace --all-targets -- -D warnings
-          -A clippy::field_reassign_with_default
-          -A clippy::too_many_arguments
-          -A clippy::large_enum_variant
-          -A clippy::derivable_impls
-          -A clippy::redundant_closure
-          -A clippy::len_without_is_empty
-          -A clippy::type_complexity
-          -A clippy::if_same_then_else
-          -A clippy::new_without_default
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: CLI smoke query (SQLite)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo run -p ace-app -- query 'sqlite://:memory:' 'SELECT 1 AS ok'
 
-  mysql-integration:
+  db-integration:
+    name: Database Integration (MySQL & PostgreSQL)
     runs-on: ubuntu-latest
     services:
       mysql:
         image: mysql:8.0
         env:
-          MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: ace_test
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
         ports:
           - 3306:3306
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ace_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d ace_test"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Install Linux system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            pkg-config \
-            libfontconfig1-dev \
-            libfreetype-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libxcb1-dev \
-            libxcb-xkb-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libx11-dev \
-            libwayland-dev \
-            libvulkan-dev \
-            libssl-dev \
-            cmake
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # pin rust-toolchain
+      - name: Setup Rust toolchain and cache
+        uses: ./.github/actions/setup-rust
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo build -p ace-app
-      - name: Smoke query
+          cache-key: db-integration
+      - name: Prepare test databases and schemas
         run: |
-          cargo run -p ace-app -- query 'mysql://root:root@127.0.0.1:3306/ace_test' 'SELECT 1 AS ok'
+          if ! command -v mysql >/dev/null 2>&1 || ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y mysql-client postgresql-client
+          fi
+          mysql --protocol=TCP -h 127.0.0.1 -P 3306 -u root -e \
+            "CREATE DATABASE IF NOT EXISTS ace_sync_source; CREATE DATABASE IF NOT EXISTS ace_sync_target;"
+          PGPASSWORD=postgres psql -h 127.0.0.1 -p 5432 -U postgres -d ace_test -c \
+            "CREATE SCHEMA IF NOT EXISTS ace_src; CREATE SCHEMA IF NOT EXISTS ace_dst;"
+      - name: MySQL driver & sync integration tests
+        env:
+          ACE_SYNC_TEST_MYSQL_PORT: "3306"
+        run: |
+          cargo test -p ace-sync --test mysql -- --ignored --test-threads=1 --exact \
+            mysql_sync_preserves_insert_only_and_target_only_rows \
+            compares_applies_and_detects_mysql_conflicts \
+            resumes_full_comparison_after_dense_digest_page \
+            mysql_explain_only_executes_one_statement \
+            mysql_cancels_query_and_caps_retained_rows
+      - name: PostgreSQL driver & sync integration tests
+        env:
+          ACE_SYNC_TEST_POSTGRES_URL: "postgres://postgres:postgres@127.0.0.1:5432/ace_test"
+        run: |
+          cargo test -p ace-sync --test postgres -- --ignored --test-threads=1

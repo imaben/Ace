@@ -13,3 +13,6 @@ ace-core = { workspace = true }
 ace-driver = { workspace = true }
 serde = { workspace = true }
 sqlformat = { workspace = true }
+
+[lints]
+workspace = true

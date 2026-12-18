@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to rebuild as a Draft (for example v0.1.0-preview)"
+        description: "Existing tag to rebuild as a Draft (for example v0.2.0)"
         required: true
         type: string
 
@@ -20,9 +20,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  RUST_TOOLCHAIN: "1.100.0"
   # Pinned installers. Bump deliberately when changing tools.
+  CARGO_PACKAGER_VERSION: "0.11.7"
   MINISIGN_VERSION: "0.11"
+  MINISIGN_SHA256: "f0a0954413df8531befed169e447a66da6868d79052ed7e892e50a4291af7ae0"
 
 jobs:
   quality:
@@ -32,47 +33,42 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Install Linux system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            pkg-config \
-            libfontconfig1-dev \
-            libfreetype-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libxcb1-dev \
-            libxcb-xkb-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libx11-dev \
-            libwayland-dev \
-            libvulkan-dev \
-            libssl-dev \
-            cmake
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: Verify tag matches Cargo.toml and packager.toml
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          if [[ -z "$TAG" || "$TAG" != v* ]]; then
+            echo "Release tag must start with 'v', got: $TAG" >&2
+            exit 1
+          fi
+          TAG_VERSION="${TAG#v}"
+          CARGO_VERSION="$(awk -F'"' '/^version[[:space:]]*=/ { print $2; exit }' Cargo.toml)"
+          PACKAGER_VERSION="$(awk -F'"' '/^version[[:space:]]*=/ { print $2; exit }' packaging/packager.toml)"
+          echo "Tag version:      $TAG_VERSION"
+          echo "Cargo.toml:       $CARGO_VERSION"
+          echo "packager.toml:    $PACKAGER_VERSION"
+          if [[ "$CARGO_VERSION" != "$TAG_VERSION" ]]; then
+            echo "Version mismatch: Cargo.toml ($CARGO_VERSION) != tag ($TAG_VERSION)" >&2
+            exit 1
+          fi
+          if [[ "$PACKAGER_VERSION" != "$TAG_VERSION" ]]; then
+            echo "Version mismatch: packaging/packager.toml ($PACKAGER_VERSION) != tag ($TAG_VERSION)" >&2
+            exit 1
+          fi
+      - name: Install Linux system dependencies
+        uses: ./.github/actions/setup-linux-deps
+      - name: Setup Rust toolchain and cache
+        uses: ./.github/actions/setup-rust
+        with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Check formatting
         run: cargo fmt --all -- --check
         continue-on-error: true
       - name: Test
-        run: cargo test --workspace --all-features
+        run: cargo test --workspace --all-targets
       - name: Clippy
-        run: >
-          cargo clippy --workspace --all-targets -- -D warnings
-          -A clippy::field_reassign_with_default
-          -A clippy::too_many_arguments
-          -A clippy::large_enum_variant
-          -A clippy::derivable_impls
-          -A clippy::redundant_closure
-          -A clippy::len_without_is_empty
-          -A clippy::type_complexity
-          -A clippy::if_same_then_else
-          -A clippy::new_without_default
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
   pack-windows:
     name: Package Windows
@@ -82,18 +78,25 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: Setup Rust toolchain and cache
+        uses: ./.github/actions/setup-rust
+      - name: Cache cargo-packager
+        id: packager-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-packager.exe
+          key: cargo-packager-${{ runner.os }}-${{ env.CARGO_PACKAGER_VERSION }}
+      - name: Install cargo-packager
+        if: steps.packager-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-packager --locked --version ${{ env.CARGO_PACKAGER_VERSION }}
       - name: Install NSIS
         run: choco install nsis -y
       - name: Build release binary
         run: cargo build --release -p ace-app
       - name: Package with cargo-packager
-        run: |
-          cargo install cargo-packager --locked --version 0.11.7
-          cargo packager --release --config packaging/packager.toml --formats nsis
+        run: cargo packager --release --config packaging/packager.toml --formats nsis
       - name: Collect Windows artifacts
         shell: pwsh
         run: |
@@ -134,10 +137,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: Setup Rust toolchain and cache
+        uses: ./.github/actions/setup-rust
       - name: Build DMG and app archive
         run: |
           chmod +x packaging/build-macos-app.sh
@@ -167,36 +170,27 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Install Linux system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            pkg-config \
-            libfontconfig1-dev \
-            libfreetype-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libxcb1-dev \
-            libxcb-xkb-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libx11-dev \
-            libwayland-dev \
-            libvulkan-dev \
-            libssl-dev \
-            cmake \
-            libfuse2 \
-            desktop-file-utils
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: Install Linux system dependencies
+        uses: ./.github/actions/setup-linux-deps
+        with:
+          extra-packages: libfuse2 desktop-file-utils
+      - name: Setup Rust toolchain and cache
+        uses: ./.github/actions/setup-rust
+      - name: Cache cargo-packager
+        id: packager-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-packager
+          key: cargo-packager-${{ runner.os }}-${{ env.CARGO_PACKAGER_VERSION }}
+      - name: Install cargo-packager
+        if: steps.packager-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-packager --locked --version ${{ env.CARGO_PACKAGER_VERSION }}
       - name: Build release binary
         run: cargo build --release -p ace-app
       - name: Package AppImage
         run: |
-          cargo install cargo-packager --locked --version 0.11.7
           # Preseed the packager cache so its copy of AppRun has all execute bits.
           apprun="AppRun-$(uname -m)"
           tools_dir="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage"
@@ -228,6 +222,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
       - name: Resolve tag and version
         id: meta
         run: |
@@ -237,7 +233,7 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
           fi
           if [[ -z "$TAG" || "$TAG" != v* ]]; then
-            echo "tag must look like v0.1.0-preview, got: $TAG" >&2
+            echo "tag must look like v0.2.0, got: $TAG" >&2
             exit 1
           fi
           VERSION="${TAG#v}"
@@ -273,6 +269,7 @@ jobs:
         run: |
           curl -fsSL "https://github.com/jedisct1/minisign/releases/download/${MINISIGN_VERSION}/minisign-${MINISIGN_VERSION}-linux.tar.gz" \
             -o minisign.tgz
+          echo "${MINISIGN_SHA256}  minisign.tgz" | sha256sum -c -
           tar -xzf minisign.tgz
           install -m 0755 minisign-linux/x86_64/minisign /usr/local/bin/minisign
           minisign -v
