@@ -49,6 +49,7 @@ impl AceApp {
             {
                 d.method = ConnectionMethod::Tcp;
             }
+            d.clamp_form_tab();
         }
         let default_port = ConnectionInfo::default_port_for_engine(engine);
         if default_port > 0 {
@@ -234,7 +235,12 @@ impl AceApp {
         }
         let info = self.build_form_info(cx);
         if let Err(e) = validate_connection(&info) {
-            self.active_tab_mut().draft.form_error = Some(e);
+            let d = &mut self.active_tab_mut().draft;
+            let target_tab = crate::gui::state::ConnectionFormTab::for_validation_error(&e);
+            if target_tab.is_supported(d.engine) {
+                d.form_tab = target_tab;
+            }
+            d.form_error = Some(e);
             cx.notify();
             return;
         }
@@ -296,6 +302,10 @@ impl AceApp {
         }
         if let Err(e) = validate_connection(&info) {
             if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+                let target_tab = crate::gui::state::ConnectionFormTab::for_validation_error(&e);
+                if target_tab.is_supported(tab.draft.engine) {
+                    tab.draft.form_tab = target_tab;
+                }
                 tab.draft.form_error = Some(e);
             }
             cx.notify();

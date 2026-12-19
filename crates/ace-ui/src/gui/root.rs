@@ -255,6 +255,7 @@ pub(crate) fn create_draft(window: &mut Window, cx: &mut Context<AceApp>) -> Con
         new_connection: false,
         engine: EngineKind::Mysql,
         method: ConnectionMethod::Tcp,
+        form_tab: crate::gui::state::ConnectionFormTab::General,
         color_index: -1,
         timezone: TimeZoneMode::Server,
         use_ssl: false,

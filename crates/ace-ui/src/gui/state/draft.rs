@@ -5,6 +5,43 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 use uuid::Uuid;
 
+/// Active sub-tab inside the connection form card. Pure UI state (excluded from
+/// dirty-check signatures).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConnectionFormTab {
+    #[default]
+    General,
+    Ssh,
+    Advanced,
+}
+
+impl ConnectionFormTab {
+    pub fn supports_ssh(engine: EngineKind) -> bool {
+        engine != EngineKind::Sqlite
+    }
+
+    pub fn supports_advanced(engine: EngineKind) -> bool {
+        matches!(engine, EngineKind::Mysql | EngineKind::MariaDb)
+    }
+
+    pub fn is_supported(self, engine: EngineKind) -> bool {
+        match self {
+            Self::General => true,
+            Self::Ssh => Self::supports_ssh(engine),
+            Self::Advanced => Self::supports_advanced(engine),
+        }
+    }
+
+    /// Pick the tab that owns the field referenced by a `validate_connection` error.
+    pub fn for_validation_error(err: &str) -> Self {
+        if err.contains("SSH") {
+            Self::Ssh
+        } else {
+            Self::General
+        }
+    }
+}
+
 /// Inputs for the Sequel Ace Connection screen.
 pub struct ConnectionFormInputs {
     pub name: Entity<InputState>,
@@ -49,6 +86,7 @@ pub struct ConnectionDraft {
     pub new_connection: bool,
     pub engine: EngineKind,
     pub method: ConnectionMethod,
+    pub form_tab: ConnectionFormTab,
     pub color_index: i32,
     pub timezone: TimeZoneMode,
     pub use_ssl: bool,
@@ -126,5 +164,10 @@ impl ConnectionDraft {
     }
     pub fn changed(&self, cx: &App) -> bool {
         self.selected_group != self.original_group || self.signature(cx) != self.baseline
+    }
+    pub fn clamp_form_tab(&mut self) {
+        if !self.form_tab.is_supported(self.engine) {
+            self.form_tab = ConnectionFormTab::General;
+        }
     }
 }

@@ -60,6 +60,7 @@ impl AceApp {
             d.new_connection = false;
             d.engine = info.engine;
             d.method = info.method;
+            d.form_tab = crate::gui::state::ConnectionFormTab::General;
             d.color_index = info.color_index;
             d.timezone = info.timezone.clone();
             d.use_ssl = info.ssl.enabled;
