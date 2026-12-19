@@ -1,5 +1,4 @@
-//! Top-anchored connection form with internal sub-tabs so switching engines or
-//! connection methods keeps the header and form rhythm steady without dead space.
+//! Connection form with a shared vertical anchor and content-sized tab bodies.
 
 use crate::gui::design::CONTROL_SIZE;
 use crate::gui::favorites::NameAction;
@@ -22,6 +21,8 @@ use gpui_kit::*;
 
 const LABEL_WIDTH: f32 = 88.0;
 const CARD_WIDTH: f32 = 560.0;
+// Reference height of the header and six-row form, including outer padding.
+const FORM_SPACE: f32 = 500.0;
 
 impl AceApp {
     pub(crate) fn render_connection_form(
@@ -51,16 +52,19 @@ impl AceApp {
         let tz = draft.timezone.clone();
         let is_selected_fav = draft.selected_favorite.is_some();
         let changed = draft.changed(cx);
-        let heading = if draft.stale {
-            Msg::FavStale
-        } else if changed {
-            Msg::FavUnsaved
-        } else if draft.new_connection {
-            Msg::NewConnection
-        } else if is_selected_fav {
+        let heading = if is_selected_fav && !draft.new_connection {
             Msg::EditSavedConnection
         } else {
-            Msg::EnterConnectionDetails
+            Msg::NewConnection
+        };
+        let hint = if draft.stale {
+            Some(Msg::FavStale)
+        } else if changed {
+            Some(Msg::FavUnsaved)
+        } else if !is_selected_fav && !draft.new_connection {
+            Some(Msg::EnterConnectionDetails)
+        } else {
+            None
         };
 
         let is_sqlite = engine == EngineKind::Sqlite;
@@ -641,37 +645,63 @@ impl AceApp {
                 .into_any_element(),
         };
 
-        // Top-anchored centered container so the engine selector and card frame
-        // never shift vertically when switching engines or connection methods.
-        div()
+        // Split spare height evenly above and below the reference form. Keep the
+        // spacer outside the scroll area so short tabs only scroll when needed.
+        v_flex()
             .size_full()
             .bg(p.window_bg)
-            .overflow_y_scrollbar()
+            .child(div().flex_1())
             .child(
                 v_flex()
                     .w_full()
-                    .py(px(28.))
+                    .flex_grow(1.)
+                    .flex_basis(px(FORM_SPACE))
+                    .py(px(8.))
                     .px(px(24.))
                     .items_center()
+                    .overflow_y_scrollbar()
                     .child(
                         v_flex()
                             .w(px(CARD_WIDTH))
                             .max_w_full()
-                            .gap(px(12.))
+                            .gap(px(8.))
                             .child(
                                 v_flex()
                                     .w_full()
-                                    .items_start()
-                                    .gap(px(6.))
+                                    .gap(px(8.))
                                     .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(p.text_muted)
-                                            .child(t(heading)),
+                                        h_flex()
+                                            .w_full()
+                                            .gap(px(8.))
+                                            .items_center()
+                                            .child(
+                                                Icon::new(Lucide::Database)
+                                                    .size(px(18.))
+                                                    .text_color(p.accent),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .text_size(px(16.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(p.text)
+                                                    .child(t(heading)),
+                                            )
+                                            .when_some(hint, |row, msg| {
+                                                row.child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .text_right()
+                                                        .text_xs()
+                                                        .text_color(p.text_muted)
+                                                        .child(t(msg)),
+                                                )
+                                            }),
                                     )
                                     .child(
                                         h_flex()
-                                            .max_w_full()
+                                            .w_full()
                                             .flex_wrap()
                                             .gap(px(2.))
                                             .p(px(2.))
@@ -694,11 +724,15 @@ impl AceApp {
                                                         .id(SharedString::from(format!(
                                                             "eng-{ek:?}"
                                                         )))
-                                                        .px(px(8.))
-                                                        .py(px(3.))
+                                                        .flex_1()
+                                                        .min_w(px(68.))
+                                                        .h(px(28.))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
                                                         .rounded(px(4.))
                                                         .cursor_pointer()
-                                                        .text_size(px(11.))
+                                                        .text_xs()
                                                         .when(active, |el| {
                                                             el.bg(p.card_bg)
                                                                 .text_color(p.text)
@@ -723,6 +757,7 @@ impl AceApp {
                             .child(
                                 v_flex()
                                     .relative()
+                                    .flex_shrink_0()
                                     .overflow_hidden()
                                     .w_full()
                                     .rounded(px(10.))
@@ -730,7 +765,7 @@ impl AceApp {
                                     .border_1()
                                     .border_color(p.border)
                                     .px(px(20.))
-                                    .py(px(16.))
+                                    .py(px(12.))
                                     .gap(px(8.))
                                     .when(connecting || testing, |el| {
                                         el.child(
