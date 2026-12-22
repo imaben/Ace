@@ -22,10 +22,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use tokio::runtime::Runtime;
-use tokio::sync::Mutex as TokioMutex;
 use uuid::Uuid;
 
 use super::catalog::load_ddl_catalog;
+use super::live::LiveSession;
 
 static TOKIO: OnceLock<Runtime> = OnceLock::new();
 
@@ -49,31 +49,36 @@ pub fn registry() -> DriverRegistry {
 }
 
 /// Connection wrapper that records executed queries into the session's SQL Console
-/// and owns any SSH tunnel so it is torn down cleanly on disconnect.
+/// and reconnects a dropped server link on the next operation.
 pub struct LoggedConnection {
-    inner: Arc<dyn Connection>,
+    inner: Arc<LiveSession>,
     console: ConsoleLog,
     current_db: RwLock<String>,
-    tunnel: TokioMutex<Option<SshTunnel>>,
 }
 
 impl LoggedConnection {
     pub fn new(
+        info: ConnectionInfo,
         inner: Arc<dyn Connection>,
         console: ConsoleLog,
         initial_db: String,
         tunnel: Option<SshTunnel>,
     ) -> Self {
         Self {
-            inner,
+            inner: Arc::new(LiveSession::new(info, inner, tunnel, initial_db.clone())),
             console,
             current_db: RwLock::new(initial_db),
-            tunnel: TokioMutex::new(tunnel),
         }
+    }
+
+    /// Unlogged handle that shares this session's reconnecting driver connection.
+    pub fn shared_connection(&self) -> Arc<dyn Connection> {
+        self.inner.clone()
     }
 
     pub fn set_current_db_label(&self, db: &str) {
         *self.current_db.write() = db.to_string();
+        self.inner.set_namespace(db);
     }
 
     fn db_label(&self) -> String {
@@ -100,11 +105,7 @@ impl Connection for LoggedConnection {
     }
 
     async fn close(&self) -> AceResult<()> {
-        let res = self.inner.close().await;
-        if let Some(tunnel) = self.tunnel.lock().await.take() {
-            let _ = tunnel.close().await;
-        }
-        res
+        self.inner.close().await
     }
 
     async fn server_info(&self) -> AceResult<ServerInfo> {
@@ -385,14 +386,16 @@ pub async fn connect_session(
     console: ConsoleLog,
     oracle_schema: Option<&str>,
 ) -> AceResult<ConnectedBundle> {
-    let (raw_conn, tunnel) = open_raw_connection(info).await?;
+    let (driver_conn, tunnel) = open_raw_connection(info).await?;
     let initial_db = info.database.clone().unwrap_or_default();
     let logged = Arc::new(LoggedConnection::new(
-        raw_conn.clone(),
+        info.clone(),
+        driver_conn,
         console,
         initial_db,
         tunnel,
     ));
+    let raw_conn = logged.shared_connection();
     let conn: Arc<dyn Connection> = logged.clone();
 
     if let Some(schema) = oracle_schema {

@@ -64,7 +64,13 @@ impl AceApp {
                     if let Some((info, console, database)) = connection_settings {
                         let (connection, tunnel) = open_raw_connection(&info).await?;
                         let connection: Arc<dyn Connection> =
-                            Arc::new(LoggedConnection::new(connection, console, database, tunnel));
+                            Arc::new(LoggedConnection::new(
+                                info.clone(),
+                                connection,
+                                console,
+                                database,
+                                tunnel,
+                            ));
                         let result = if engine.is_postgres_family() && sqls.len() > 1 {
                             connection.execute_ddl_transaction(&sqls).await
                         } else {

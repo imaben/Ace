@@ -124,6 +124,7 @@ impl AceApp {
                         origins.push(origin);
                         non_empty_sets.push(result);
                     }
+                    let current_db = conn.current_database().await.ok().flatten();
                     Ok::<_, AceError>((
                         out.total_duration_ms,
                         out.total_affected,
@@ -131,6 +132,7 @@ impl AceApp {
                         non_empty_sets,
                         source_sqls,
                         origins,
+                        current_db,
                     ))
                 })
                 .await
@@ -142,7 +144,15 @@ impl AceApp {
                     s.loading.end(LoadingScope::Query);
                     s.active_cancel = None;
                     match res {
-                        Ok((ms, affected, count, non_empty_sets, source_sqls, origins)) => {
+                        Ok((
+                            ms,
+                            affected,
+                            count,
+                            non_empty_sets,
+                            source_sqls,
+                            origins,
+                            current_db,
+                        )) => {
                             s.query_error = None;
                             s.active_result_idx = 0;
                             s.query_source_sqls = source_sqls;
@@ -189,7 +199,25 @@ impl AceApp {
                                 );
                             }
                             s.query_results = non_empty_sets;
+                            if let Some(db) = current_db.filter(|name| !name.is_empty()) {
+                                if s.current_db != db && !s.info.engine.is_postgres_family() {
+                                    s.current_db = db.clone();
+                                    if !s.uses_schema_browser() {
+                                        s.current_schema = db.clone();
+                                    }
+                                    s.query_schema = db;
+                                }
+                            }
                             this.prefetch_query_edit_meta(tab_id, window, cx);
+                            match ace_sql::catalog_refresh_for_sql(&sql_history) {
+                                ace_sql::CatalogRefresh::Databases => {
+                                    this.refresh_databases_and_tables(window, cx);
+                                }
+                                ace_sql::CatalogRefresh::Objects => {
+                                    this.refresh_database_objects_in(tab_id, window, cx);
+                                }
+                                ace_sql::CatalogRefresh::None => {}
+                            }
 
                             if let Ok(store) = HistoryStore::open() {
                                 let _ = store.add_history(

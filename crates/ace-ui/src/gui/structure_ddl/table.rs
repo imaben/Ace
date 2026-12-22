@@ -547,7 +547,13 @@ impl AceApp {
                     if let Some((info, console, database)) = oracle_connection {
                         let (connection, tunnel) = open_raw_connection(&info).await?;
                         let connection: Arc<dyn Connection> =
-                            Arc::new(LoggedConnection::new(connection, console, database, tunnel));
+                            Arc::new(LoggedConnection::new(
+                                info.clone(),
+                                connection,
+                                console,
+                                database,
+                                tunnel,
+                            ));
                         let endpoint = ace_sync::Endpoint {
                             connection,
                             namespace,

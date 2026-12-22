@@ -14,7 +14,7 @@
 - [x] Sequel Ace / Sequel Pro 收藏夹 plist 导入导出。
 - [~] Vault 连接表单和动态凭据辅助代码已存在，OIDC 浏览器回调未完成。
 - [ ] 收藏夹拖拽排序、去重提示及系统钥匙串集成。保存的密码当前写入本地 `credentials.json`。
-- [ ] Keep-alive、断线检测、自动重连，以及完整的 SSH Askpass 和主机指纹确认流程。
+- [~] 执行 SQL 或打开表内容时，若连接已断开则自动重连。Keep-alive、主动断线检测，以及完整的 SSH Askpass 和主机指纹确认流程尚未实现。
 
 ## B. 主窗口与会话
 

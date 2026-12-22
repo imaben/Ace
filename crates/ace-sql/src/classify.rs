@@ -308,6 +308,63 @@ pub fn is_read_only(sql: &str) -> bool {
     !classify_sql(sql).is_mutating()
 }
 
+/// What the object browser should reload after a successful SQL script.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogRefresh {
+    None,
+    Objects,
+    Databases,
+}
+
+impl CatalogRefresh {
+    fn max(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Databases, _) | (_, Self::Databases) => Self::Databases,
+            (Self::Objects, _) | (_, Self::Objects) => Self::Objects,
+            _ => Self::None,
+        }
+    }
+}
+
+/// Decide whether executing `sql` can change the sidebar object list or database list.
+pub fn catalog_refresh_for_sql(sql: &str) -> CatalogRefresh {
+    let mut refresh = CatalogRefresh::None;
+    for statement in crate::split::split_statements(sql) {
+        refresh = refresh.max(catalog_refresh_for_statement(&statement.sql));
+    }
+    refresh
+}
+
+fn catalog_refresh_for_statement(sql: &str) -> CatalogRefresh {
+    let keyword = first_keyword(sql);
+    match keyword.as_str() {
+        "CREATE" | "DROP" => {
+            if creates_or_drops_database(sql) {
+                CatalogRefresh::Databases
+            } else {
+                CatalogRefresh::Objects
+            }
+        }
+        "ALTER" | "RENAME" | "USE" => CatalogRefresh::Objects,
+        _ => CatalogRefresh::None,
+    }
+}
+
+fn creates_or_drops_database(sql: &str) -> bool {
+    let rest = skip_ws_and_comments(sql);
+    let mut words = rest.split_whitespace();
+    let Some(verb) = words.next() else {
+        return false;
+    };
+    if !verb.eq_ignore_ascii_case("CREATE") && !verb.eq_ignore_ascii_case("DROP") {
+        return false;
+    }
+    matches!(
+        words.next().map(|w| w.to_ascii_uppercase()).as_deref(),
+        Some("DATABASE" | "SCHEMA")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,5 +439,34 @@ mod tests {
         assert!(is_read_only("SELECT 1"));
         assert!(!is_read_only("UPDATE t SET a = 1"));
         assert_eq!(classify_sql(""), StatementKind::Other);
+    }
+
+    #[test]
+    fn catalog_refresh_detects_ddl_and_use() {
+        assert_eq!(
+            catalog_refresh_for_sql("CREATE TABLE items (id INT)"),
+            CatalogRefresh::Objects
+        );
+        assert_eq!(
+            catalog_refresh_for_sql("SELECT 1; DROP VIEW v; SELECT 2"),
+            CatalogRefresh::Objects
+        );
+        assert_eq!(
+            catalog_refresh_for_sql("CREATE DATABASE shop"),
+            CatalogRefresh::Databases
+        );
+        assert_eq!(
+            catalog_refresh_for_sql("USE shop"),
+            CatalogRefresh::Objects
+        );
+        assert_eq!(
+            catalog_refresh_for_sql("RENAME TABLE a TO b"),
+            CatalogRefresh::Objects
+        );
+        assert_eq!(catalog_refresh_for_sql("SELECT * FROM t"), CatalogRefresh::None);
+        assert_eq!(
+            catalog_refresh_for_sql("INSERT INTO t VALUES (1)"),
+            CatalogRefresh::None
+        );
     }
 }

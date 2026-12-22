@@ -271,6 +271,7 @@ mod query_limit_tests {
 
         let console = ConsoleLog::new();
         let conn: Arc<dyn Connection> = Arc::new(LoggedConnection::new(
+            info.clone(),
             conn,
             console.clone(),
             "main".into(),

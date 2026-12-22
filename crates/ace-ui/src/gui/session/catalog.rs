@@ -429,7 +429,7 @@ impl AceApp {
         self.refresh_database_objects_in(tab_id, window, cx);
     }
 
-    pub(super) fn refresh_database_objects_in(
+    pub(crate) fn refresh_database_objects_in(
         &mut self,
         tab_id: Uuid,
         window: &mut Window,

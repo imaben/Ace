@@ -171,6 +171,7 @@ impl Site {
         }
         let (conn, tunnel) = open_raw_connection(&self.info).await?;
         let conn = std::sync::Arc::new(LoggedConnection::new(
+            self.info.clone(),
             conn,
             ConsoleLog::new(),
             self.schema.clone(),

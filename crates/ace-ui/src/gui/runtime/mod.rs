@@ -4,6 +4,7 @@
 mod catalog;
 mod connection;
 mod content_io;
+mod live;
 mod paths;
 mod query;
 mod structure_grid;
@@ -11,6 +12,7 @@ mod structure_grid;
 pub use catalog::*;
 pub use connection::*;
 pub use content_io::*;
+pub use live::*;
 pub use paths::*;
 pub use query::*;
 pub use structure_grid::*;
